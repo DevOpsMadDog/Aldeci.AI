@@ -99,14 +99,18 @@ def _migrate_org_id_columns(conn: sqlite3.Connection) -> None:
         # Engine instances and other processes do not share a Python lock.
         conn.execute("BEGIN IMMEDIATE")
         for table in ("alert_rules", "notifications"):
-            cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}  # nosec B608
+            cols = {
+                row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+            }  # nosec B608
             if "org_id" not in cols:
                 conn.execute(
                     f"ALTER TABLE {table} ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"  # nosec B608
                 )
         # Repair any missing indexes from a partially completed legacy upgrade.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rules_org ON alert_rules(org_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_notif_org ON notifications(org_id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_notif_org ON notifications(org_id)"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -248,13 +252,20 @@ class NotificationEngine:
         now_iso = now_dt.isoformat()
         rule = rule.model_copy(update={"created_at": now_dt, "updated_at": now_dt})
         channels_val = rule.channels if rule.channels else []
-        channels_json = json.dumps([c if isinstance(c, str) else c.value for c in channels_val])
-        freq_val = rule.digest_frequency if isinstance(rule.digest_frequency, str) else rule.digest_frequency.value
+        channels_json = json.dumps(
+            [c if isinstance(c, str) else c.value for c in channels_val]
+        )
+        freq_val = (
+            rule.digest_frequency
+            if isinstance(rule.digest_frequency, str)
+            else rule.digest_frequency.value
+        )
         with self._lock:
             conn = _get_db(self._db_path)
             try:
                 conn.execute(
-                    "INSERT INTO alert_rules (id,name,description,enabled,conditions,channels,recipients,digest_frequency,created_at,updated_at,org_id) "
+                    "INSERT INTO alert_rules (id,name,description,enabled,conditions,"
+                    "channels,recipients,digest_frequency,created_at,updated_at,org_id) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         rule.id,
@@ -273,10 +284,14 @@ class NotificationEngine:
                 conn.commit()
             finally:
                 conn.close()
-        logger.info("Created alert rule '%s' (id=%s) for org=%s", rule.name, rule.id, org_id)
+        logger.info(
+            "Created alert rule '%s' (id=%s) for org=%s", rule.name, rule.id, org_id
+        )
         return rule
 
-    def update_rule(self, rule_id: str, updates: Dict[str, Any], org_id: str = "default") -> AlertRule:
+    def update_rule(
+        self, rule_id: str, updates: Dict[str, Any], org_id: str = "default"
+    ) -> AlertRule:
         """Update fields on an existing rule scoped to *org_id*. Raises KeyError if not found."""
         now = datetime.now(timezone.utc).isoformat()
         updates["updated_at"] = now
@@ -305,7 +320,8 @@ class NotificationEngine:
                     raise KeyError(f"Rule {rule_id} not found")
                 conn.commit()
                 row = conn.execute(
-                    "SELECT * FROM alert_rules WHERE id=? AND org_id=?", (rule_id, org_id)
+                    "SELECT * FROM alert_rules WHERE id=? AND org_id=?",
+                    (rule_id, org_id),
                 ).fetchone()
             finally:
                 conn.close()
@@ -345,7 +361,8 @@ class NotificationEngine:
             conn = _get_db(self._db_path)
             try:
                 row = conn.execute(
-                    "SELECT * FROM alert_rules WHERE id=? AND org_id=?", (rule_id, org_id)
+                    "SELECT * FROM alert_rules WHERE id=? AND org_id=?",
+                    (rule_id, org_id),
                 ).fetchone()
             finally:
                 conn.close()
@@ -380,7 +397,9 @@ class NotificationEngine:
 
         notifications: List[Notification] = []
         for rule in enabled:
-            if not self._matches_rule(rule, event_type, severity, source, payload, _SEVERITY_ORDER):
+            if not self._matches_rule(
+                rule, event_type, severity, source, payload, _SEVERITY_ORDER
+            ):
                 continue
 
             subject = f"[ALDECI] {rule.name}: {event_type or 'event'}"
@@ -457,10 +476,16 @@ class NotificationEngine:
 
     def send_notification(self, notification: Notification) -> Notification:
         """Dispatch a notification via its channel. Updates status in DB."""
-        channel = notification.channel if isinstance(notification.channel, str) else notification.channel.value
+        channel = (
+            notification.channel
+            if isinstance(notification.channel, str)
+            else notification.channel.value
+        )
         try:
             if channel == Channel.EMAIL.value:
-                self.send_email(notification.recipient, notification.subject, notification.body)
+                self.send_email(
+                    notification.recipient, notification.subject, notification.body
+                )
             elif channel == Channel.SLACK.value:
                 self.send_slack(notification.recipient, notification.body)
             elif channel == Channel.IN_APP.value:
@@ -473,7 +498,12 @@ class NotificationEngine:
 
             updated = self._update_notification_status(notification.id, "sent")
         except Exception as exc:
-            logger.error("Failed to send notification %s via %s: %s", notification.id, channel, exc)
+            logger.error(
+                "Failed to send notification %s via %s: %s",
+                notification.id,
+                channel,
+                exc,
+            )
             updated = self._update_notification_status(notification.id, "failed")
 
         return updated
@@ -512,6 +542,7 @@ class NotificationEngine:
             return
         try:
             from core.connectors import SlackConnector
+
             connector = SlackConnector(bot_token=slack_token)
             connector.post_message(channel_id=channel, text=message)
         except Exception as exc:
@@ -520,20 +551,25 @@ class NotificationEngine:
 
     def send_in_app(self, user: str, notification: Notification) -> None:
         """Store notification for in-app retrieval (already persisted; just mark as sent)."""
-        logger.info("In-app notification stored for user=%s id=%s", user, notification.id)
+        logger.info(
+            "In-app notification stored for user=%s id=%s", user, notification.id
+        )
 
     # ------------------------------------------------------------------
     # Digest
     # ------------------------------------------------------------------
 
-    def get_pending_digest(self, frequency: DigestFrequency) -> Dict[str, List[Notification]]:
+    def get_pending_digest(
+        self, frequency: DigestFrequency
+    ) -> Dict[str, List[Notification]]:
         """Return pending notifications grouped by recipient for the given frequency."""
         freq_val = frequency if isinstance(frequency, str) else frequency.value
         with self._lock:
             conn = _get_db(self._db_path)
             try:
                 rows = conn.execute(
-                    "SELECT * FROM notifications WHERE digest_frequency=? AND status='pending' ORDER BY recipient, timestamp",
+                    "SELECT * FROM notifications WHERE digest_frequency=? "
+                    "AND status='pending' ORDER BY recipient, timestamp",
                     (freq_val,),
                 ).fetchall()
             finally:
@@ -554,7 +590,10 @@ class NotificationEngine:
             if not notifs:
                 continue
 
-            subject = f"[ALDECI] Digest ({frequency if isinstance(frequency, str) else frequency.value}): {len(notifs)} alert(s)"
+            subject = (
+                f"[ALDECI] Digest ({frequency if isinstance(frequency, str) else frequency.value}): "
+                f"{len(notifs)} alert(s)"
+            )
             body_lines = [f"You have {len(notifs)} alert(s) in this digest:\n"]
             for n in notifs:
                 body_lines.append(f"- [{n.rule_name}] {n.subject}")
@@ -590,14 +629,23 @@ class NotificationEngine:
     def set_preference(self, pref: NotificationPreference) -> NotificationPreference:
         """Upsert user notification preference."""
         now = datetime.now(timezone.utc).isoformat()
-        channels = pref.channels if all(isinstance(c, str) for c in pref.channels) else [c.value for c in pref.channels]
-        freq = pref.digest_frequency if isinstance(pref.digest_frequency, str) else pref.digest_frequency.value
+        channels = (
+            pref.channels
+            if all(isinstance(c, str) for c in pref.channels)
+            else [c.value for c in pref.channels]
+        )
+        freq = (
+            pref.digest_frequency
+            if isinstance(pref.digest_frequency, str)
+            else pref.digest_frequency.value
+        )
 
         with self._lock:
             conn = _get_db(self._db_path)
             try:
                 conn.execute(
-                    "INSERT INTO preferences (user_email,channels,digest_frequency,muted_sources,quiet_hours_start,quiet_hours_end,updated_at) "
+                    "INSERT INTO preferences (user_email,channels,digest_frequency,"
+                    "muted_sources,quiet_hours_start,quiet_hours_end,updated_at) "
                     "VALUES (?,?,?,?,?,?,?) "
                     "ON CONFLICT(user_email) DO UPDATE SET "
                     "channels=excluded.channels, digest_frequency=excluded.digest_frequency, "
@@ -624,7 +672,9 @@ class NotificationEngine:
         with self._lock:
             conn = _get_db(self._db_path)
             try:
-                row = conn.execute("SELECT * FROM preferences WHERE user_email=?", (email,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM preferences WHERE user_email=?", (email,)
+                ).fetchone()
             finally:
                 conn.close()
         if not row:
@@ -643,13 +693,16 @@ class NotificationEngine:
     # In-app inbox
     # ------------------------------------------------------------------
 
-    def get_unread_notifications(self, user_email: str, org_id: str = "default") -> List[Notification]:
+    def get_unread_notifications(
+        self, user_email: str, org_id: str = "default"
+    ) -> List[Notification]:
         """Return unread in-app notifications for a user scoped to *org_id*."""
         with self._lock:
             conn = _get_db(self._db_path)
             try:
                 rows = conn.execute(
-                    "SELECT * FROM notifications WHERE recipient=? AND org_id=? AND channel='in_app' AND read=0 ORDER BY timestamp DESC",
+                    "SELECT * FROM notifications WHERE recipient=? AND org_id=? "
+                    "AND channel='in_app' AND read=0 ORDER BY timestamp DESC",
                     (user_email, org_id),
                 ).fetchall()
             finally:
@@ -678,15 +731,26 @@ class NotificationEngine:
     # ------------------------------------------------------------------
 
     def _persist_notification(self, notif: Notification) -> None:
-        ts = notif.timestamp.isoformat() if isinstance(notif.timestamp, datetime) else notif.timestamp
-        channel = notif.channel if isinstance(notif.channel, str) else notif.channel.value
-        freq = notif.digest_frequency if isinstance(notif.digest_frequency, str) else notif.digest_frequency.value
+        ts = (
+            notif.timestamp.isoformat()
+            if isinstance(notif.timestamp, datetime)
+            else notif.timestamp
+        )
+        channel = (
+            notif.channel if isinstance(notif.channel, str) else notif.channel.value
+        )
+        freq = (
+            notif.digest_frequency
+            if isinstance(notif.digest_frequency, str)
+            else notif.digest_frequency.value
+        )
 
         with self._lock:
             conn = _get_db(self._db_path)
             try:
                 conn.execute(
-                    "INSERT OR IGNORE INTO notifications (id,timestamp,rule_name,channel,recipient,subject,body,status,event_id,read,digest_frequency) "
+                    "INSERT OR IGNORE INTO notifications (id,timestamp,rule_name,channel,"
+                    "recipient,subject,body,status,event_id,read,digest_frequency) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         notif.id,
@@ -715,7 +779,9 @@ class NotificationEngine:
                     (status, notif_id),
                 )
                 conn.commit()
-                row = conn.execute("SELECT * FROM notifications WHERE id=?", (notif_id,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM notifications WHERE id=?", (notif_id,)
+                ).fetchone()
             finally:
                 conn.close()
         if row:

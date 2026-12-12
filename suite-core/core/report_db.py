@@ -90,20 +90,39 @@ class ReportDB:
             """
             )
             # Schema migration: add org_id to reports if missing (backfill 'default')
-            cols_reports = {row[1] for row in conn.execute("PRAGMA table_info(reports)").fetchall()}
+            cols_reports = {
+                row[1] for row in conn.execute("PRAGMA table_info(reports)").fetchall()
+            }
             if "org_id" not in cols_reports:
-                conn.execute("ALTER TABLE reports ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
-                conn.execute("UPDATE reports SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
+                conn.execute(
+                    "ALTER TABLE reports ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
+                )
+                conn.execute(
+                    "UPDATE reports SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''"
+                )
 
             # Schema migration: add org_id to report_schedules if missing (backfill 'default')
-            cols_sched = {row[1] for row in conn.execute("PRAGMA table_info(report_schedules)").fetchall()}
+            cols_sched = {
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(report_schedules)"
+                ).fetchall()
+            }
             if "org_id" not in cols_sched:
-                conn.execute("ALTER TABLE report_schedules ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
-                conn.execute("UPDATE report_schedules SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
+                conn.execute(
+                    "ALTER TABLE report_schedules ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
+                )
+                conn.execute(
+                    "UPDATE report_schedules SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''"
+                )
 
             # Repair indexes even on partially migrated databases.
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_reports_org_id ON reports(org_id)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_report_schedules_org_id ON report_schedules(org_id)")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reports_org_id ON reports(org_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_report_schedules_org_id ON report_schedules(org_id)"
+            )
 
     def create_report(self, report: Report) -> Report:
         """Create new report."""
@@ -136,7 +155,9 @@ class ReportDB:
         finally:
             conn.close()
 
-    def get_report(self, report_id: str, org_id: Optional[str] = None) -> Optional[Report]:
+    def get_report(
+        self, report_id: str, org_id: Optional[str] = None
+    ) -> Optional[Report]:
         """Get report by ID, optionally scoped to org_id."""
         conn = self._get_connection()
         try:
@@ -211,7 +232,9 @@ class ReportDB:
         finally:
             conn.close()
 
-    def create_schedule(self, schedule: ReportSchedule, org_id: str = "default") -> ReportSchedule:
+    def create_schedule(
+        self, schedule: ReportSchedule, org_id: str = "default"
+    ) -> ReportSchedule:
         """Create report schedule, stamped with org_id."""
         if not schedule.id:
             schedule.id = str(uuid.uuid4())

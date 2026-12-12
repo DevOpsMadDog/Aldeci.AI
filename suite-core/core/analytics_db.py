@@ -167,7 +167,9 @@ class AnalyticsDB:
         conn = self._get_connection()
         try:
             # Graceful: check if org_id column exists
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()
+            }
             has_org = "org_id" in cols
 
             query = "SELECT * FROM findings WHERE 1=1"
@@ -178,7 +180,10 @@ class AnalyticsDB:
                 params.append(org_id)
             elif org_id is not None and not has_org:
                 import logging as _l
-                _l.getLogger(__name__).warning("analytics_db: findings.org_id column missing — returning all findings")
+
+                _l.getLogger(__name__).warning(
+                    "analytics_db: findings.org_id column missing — returning all findings"
+                )
 
             if severity:
                 query += " AND severity = ?"
@@ -204,7 +209,9 @@ class AnalyticsDB:
         """Return total count of findings matching the same filters as list_findings."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()
+            }
             has_org = "org_id" in cols
             query = "SELECT COUNT(*) FROM findings WHERE 1=1"
             params: List[Any] = []
@@ -288,7 +295,10 @@ class AnalyticsDB:
         try:
             # Graceful: check if org_id column exists (via findings join is not possible here,
             # so we filter via a subquery if org_id is requested and the column exists on findings)
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(decisions)").fetchall()}
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(decisions)").fetchall()
+            }
             has_org = "org_id" in cols
 
             query = "SELECT * FROM decisions WHERE 1=1"
@@ -299,13 +309,21 @@ class AnalyticsDB:
                 params.append(org_id)
             elif org_id is not None and not has_org:
                 # decisions table has no org_id column — scope via finding_id → findings.org_id
-                fcols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+                fcols = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(findings)").fetchall()
+                }
                 if "org_id" in fcols:
-                    query += " AND finding_id IN (SELECT id FROM findings WHERE org_id = ?)"
+                    query += (
+                        " AND finding_id IN (SELECT id FROM findings WHERE org_id = ?)"
+                    )
                     params.append(org_id)
                 else:
                     import logging as _l
-                    _l.getLogger(__name__).warning("analytics_db: decisions+findings lack org_id — returning all decisions")
+
+                    _l.getLogger(__name__).warning(
+                        "analytics_db: decisions+findings lack org_id — returning all decisions"
+                    )
 
             if finding_id:
                 query += " AND finding_id = ?"
@@ -377,7 +395,9 @@ class AnalyticsDB:
         """Get dashboard overview statistics, scoped to org_id when provided."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()
+            }
             has_org = "org_id" in cols
             org_clause = " AND org_id = ?" if (org_id and has_org) else ""
             org_params = [org_id] if (org_id and has_org) else []
@@ -391,7 +411,8 @@ class AnalyticsDB:
                 org_params,
             ).fetchone()[0]
             critical_findings = conn.execute(
-                f"SELECT COUNT(*) FROM findings WHERE severity = 'critical' AND status = 'open'{org_clause}",  # nosec B608
+                "SELECT COUNT(*) FROM findings WHERE severity = 'critical' "
+                f"AND status = 'open'{org_clause}",  # nosec B608
                 org_params,
             ).fetchone()[0]
 
@@ -413,11 +434,15 @@ class AnalyticsDB:
         finally:
             conn.close()
 
-    def get_top_risks(self, limit: int = 10, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_top_risks(
+        self, limit: int = 10, org_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         """Get top risks by severity and exploitability, scoped to org_id when provided."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()
+            }
             has_org = "org_id" in cols
             org_clause = " AND org_id = ?" if (org_id and has_org) else ""
             org_params = [org_id] if (org_id and has_org) else []
@@ -449,7 +474,10 @@ class AnalyticsDB:
             query = "SELECT created_at, resolved_at FROM findings WHERE resolved_at IS NOT NULL"
             params: List[Any] = []
             if org_id is not None:
-                cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+                cols = {
+                    row[1]
+                    for row in conn.execute("PRAGMA table_info(findings)").fetchall()
+                }
                 if "org_id" in cols:
                     query += " AND org_id = ?"
                     params.append(org_id)
