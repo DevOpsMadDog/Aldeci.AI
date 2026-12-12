@@ -1,14 +1,43 @@
 """Open findings for the console. All counters and rows use one read snapshot."""
 
+import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from apps.api.auth_deps import api_key_auth, require_scope
 from apps.api.dependencies import get_org_id
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 router = APIRouter()
+
+
+@router.get(
+    "/api/v1/findings/console/assets",
+    dependencies=[Depends(api_key_auth), Depends(require_scope("read:findings"))],
+)
+def asset_register(
+    response: Response,
+    org_id: str = Depends(get_org_id),
+    q: str = Query("", max_length=120),
+    unassigned: bool = Query(False),
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=2147483647),
+) -> dict[str, Any]:
+    """Group imported open records by asset, retaining whole groups with gaps."""
+    from apps.api.findings_wave_b_router import _engine_lock, _engines
+    from core.console_asset_register import read_asset_register
+    from core.security_findings_engine import _default_db
+
+    # Do not construct an engine on a cold read: it initializes and backfills.
+    with _engine_lock:
+        engine = _engines.get("findings")
+        path = engine.db_path if engine is not None else _default_db()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return read_asset_register(path, org_id, q, unassigned, limit, offset)
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "Record metadata unavailable.") from exc
 
 
 @router.get(

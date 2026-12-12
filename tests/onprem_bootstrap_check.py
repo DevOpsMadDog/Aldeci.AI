@@ -10,6 +10,7 @@ ORIGIN = "http://127.0.0.1:8000"
 OPENER = build_opener(ProxyHandler({}))
 DESK = "/api/v1/findings/console/metadata"
 LINEAGE = "/api/v1/findings/console/lineage"
+ASSETS = "/api/v1/findings/console/assets"
 RECORDS = "/api/v1/security-findings/findings"
 
 
@@ -105,6 +106,46 @@ def prepare_handoff(admin):
     print("Fresh inventory, independent approval and blocked-to-ready handoff verified")
 
 
+def verify_history(admin, gate):
+    """The review captured a missing owner, not the later correction."""
+    history = request(admin, DESK + "/history?limit=20")
+    assert history["total_approvals"] == 1
+    (approval,) = history["approvals"]
+    assert approval["version"] == gate["policy"]["version"]
+    assert approval["reviewed_at"] == gate["policy"]["reviewed_at"]
+    baseline = approval["baseline"]
+    assert baseline == gate["approval_baseline"]
+    assert baseline["total"] == baseline["gaps"] == 1 and baseline["complete"] == 0
+    assert baseline["counts"] == {
+        "assigned_to": 1,
+        "asset_id": 0,
+        "source_tool": 0,
+        "stale": 0,
+        "invalid_date": 0,
+    }
+    current = history["current"]
+    assert current["version"] == approval["version"]
+    # Separate live reads have different evaluation timestamps.
+    for field in ("total", "complete", "gaps", "counts"):
+        assert current["report"][field] == gate["current"][field]
+    comparison = current["comparison"]
+    assert comparison["from_version"] == approval["version"]
+    assert comparison["reason"] == "comparable"
+    assert comparison["change"]["counts"]["assigned_to"] == -1
+    assert comparison["change"]["complete"] == 1
+
+
+def verify_assets(admin):
+    assets = request(admin, ASSETS)
+    assert assets["total"] == assets["assets"] == assets["records"] == 1
+    assert assets["unlinked_records"] == assets["unassigned"] == 0
+    (asset,) = assets["rows"]
+    assert asset["asset"] == "qa-queue" and asset["records"] == 1
+    assert asset["unassigned"] == asset["missing_source_records"] == 0
+    assert asset["owners"] == [{"owner": "operations", "records": 1}]
+    assert asset["sources"] == [{"source": "custom", "records": 1}]
+
+
 def verify_handoff(admin):
     desk = request(admin, DESK)
     assert desk["events"] == 2 and not desk["pending"]
@@ -117,6 +158,8 @@ def verify_handoff(admin):
     assert gate["approval_baseline"]["gaps"] == 1
     assert gate["current"]["total"] == gate["current"]["complete"] == 1
     assert gate["change"]["gaps"] == -1
+    verify_history(admin, gate)
+    verify_assets(admin)
     evidence = request(admin, LINEAGE)
     assert evidence["groups"] == evidence["total"] == evidence["owners"] == 1
     assert evidence["unassigned"] == 0
