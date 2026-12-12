@@ -281,3 +281,94 @@ def test_input_contract_and_example_cap(local):
         )
     result = preview(client)
     assert result["total"] == 506 and len(result["examples"]) == 10
+
+
+def test_reader_can_page_matching_ids_without_expanding_reports(local):
+    engine, principal = local
+    reader = principal("reader", "viewer")
+    with closing(engine._conn()) as db, db:
+        db.executemany(
+            """INSERT INTO security_findings
+            (id,org_id,status,assigned_to,source_tool,asset_id,last_seen)
+            VALUES (?,'a','open','','import','app','2026-10-31T08:00:00Z')""",
+            [(f"r-{i:03}",) for i in range(50)],
+        )
+    report = preview(reader)
+    assert report["gaps"] == 54 and len(report["examples"]) == 10
+    body = {"rule": RULE, "snapshot": report["snapshot"], "check": "assigned_to"}
+    ids = []
+    for number, size in [(1, 25), (2, 25), (3, 1)]:
+        result = reader.post(BASE + "/records", json={**body, "page": number})
+        assert result.status_code == 200
+        page = result.json()
+        assert page["total"] == 51 and page["page_size"] == 25
+        assert page["page"] == number and page["snapshot"] == report["snapshot"]
+        assert page["check"] == "assigned_to" and len(page["records"]) == size
+        for record in page["records"]:
+            assert set(record) == {"id", "missing"}
+            assert "assigned_to" in record["missing"]
+            ids.append(record["id"])
+    assert ids == ["02"] + [f"r-{i:03}" for i in range(50)]
+    all_rows = reader.post(
+        BASE + "/records", json=dict(body, page=1, check="all")
+    ).json()
+    assert all_rows["total"] == 54
+    assert all_rows["records"][:10] == report["examples"]
+    assert reader.get(BASE).json()["events"] == 0
+    assert preview(reader) == report
+
+
+def test_record_pages_recheck_snapshot_access_filter_and_bounds(local):
+    engine, principal = local
+    reader = principal("reader", "viewer")
+    rule = {**RULE, "fields": ["assigned_to"]}
+    report = preview(reader, rule)
+    body = {"rule": rule, "snapshot": report["snapshot"], "page": 1}
+    path = BASE + "/records"
+    for change in [
+        {"page": 0},
+        {"page": 2},
+        {"page": True},
+        {"page_size": 500},
+        {"check": "asset_id"},
+        {"check": "title"},
+        {"org_id": "b"},
+    ]:
+        assert reader.post(path, json={**body, **change}).status_code == 422
+    denied = principal("limited", "security_analyst", scopes=["metadata:review"])
+    assert denied.post(path, json=body).status_code == 403
+    other = principal("different", "viewer", org="b")
+    assert other.post(path, json=body).status_code == 409
+    empty = other.post(path, json=dict(body, snapshot=preview(other, rule)["snapshot"]))
+    assert empty.json()["records"] == [] and empty.json()["total"] == 0
+    with closing(engine._conn()) as db, db:
+        db.execute("UPDATE security_findings SET assigned_to='ops' WHERE id='02'")
+    stale = reader.post(path, json=body)
+    assert stale.status_code == 409 and "records" not in stale.json()
+
+
+def test_snapshot_encoding_compatible_with_existing_approvals():
+    import hashlib
+    import sqlite3
+
+    from apps.api import metadata_quality as quality
+
+    rule = quality.Rule(**RULE)
+    sample = [
+        "id-α",
+        "2099-01-01T09:00:00Z",
+        ['asset "1"', None, "src"],
+        ["assigned_to", "invalid_date"],
+    ]
+    previous = hashlib.sha256(quality._canonical(["a", rule.model_dump()]).encode())
+    previous.update(quality._canonical(sample).encode())
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute(
+            "CREATE TABLE security_findings (id, org_id, status, asset_id, assigned_to, source_tool, last_seen)"
+        )
+        db.execute(
+            "INSERT INTO security_findings VALUES (?, 'a', 'open', ?, ?, ?, ?)",
+            [sample[0], *sample[2], sample[1]],
+        )
+        assert quality._report(db, "a", rule)["snapshot"] == previous.hexdigest()

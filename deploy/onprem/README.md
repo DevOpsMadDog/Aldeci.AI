@@ -8,12 +8,13 @@ API. The runtime needs no image registry, hosted database or cloud model.
 ## Prepare the host
 
 Use native Linux with a local Docker Engine and a host-reachable private bridge,
-Docker Compose v2 supporting `pull_policy: never` and `up --wait`, Bash, curl
-and the site-approved socat package. Reserve host loopback port 8000.
+Docker Compose v2 supporting `pull_policy: never` and `up --wait`, Bash, curl,
+iproute2 (`ss`) and the site-approved socat package. Reserve host port 8000.
 Docker Desktop and rootless setups without host bridge access are not supported.
 Transfer this directory and an approved image archive for the host architecture
 through your offline release process. Verify the archive against the release
-manifest before loading it. If the image is already loaded, skip this command:
+manifest before loading it. Set `ALDECI_IMAGE_ARCHIVE` to the verified local
+archive path. If the image is already loaded, skip this command:
 
 ```sh
 docker image load -i "$ALDECI_IMAGE_ARCHIVE"
@@ -54,7 +55,10 @@ curl -fsS http://127.0.0.1:8000/health
 Stop if preflight fails. It checks settings, the Docker endpoint, Compose
 syntax and local image metadata without starting containers. It does not
 verify image provenance, UI contents, port availability or disk capacity.
-Allow up to three minutes for cold startup. Expect `status: healthy` and
+Allow up to 270 seconds for Compose startup, plus the listener check.
+If the launch fails before the listener is ready, the launcher attempts to
+stop a service it started, never a previously running one. Check its status
+before retrying; the data volume is retained. Expect `status: healthy` and
 `service: aldeci-api` in the JSON response. This is a liveness check, not a
 data integrity or feature test. Open [Aldeci](http://127.0.0.1:8000/) on
 the same host to confirm that the UI loads. The container does not publish

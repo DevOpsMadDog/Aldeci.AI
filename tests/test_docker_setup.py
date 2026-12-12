@@ -4,6 +4,7 @@ These tests run entirely in-process (no Docker required).
 """
 
 import fnmatch
+import os
 import re
 import runpy
 import shlex
@@ -266,7 +267,61 @@ class TestSeedDemoData:
             subprocess.run(["bash", "-n", str(folder / script)], check=True)
         launcher = _read(folder / "serve-local.sh")
         assert "TCP4-LISTEN:8000,bind=127.0.0.1" in launcher
-        assert "exec env -i" in launcher
+        assert "env -i PATH=/usr/bin:/bin" in launcher
+
+    def test_failed_host_launch_only_stops_a_new_service(self, tmp_path):
+        # Exercise the real launcher without using a Docker daemon or host ports.
+        for tool, body in {
+            "ss": "if [[ $BUSY == yes ]]; then echo busy; fi",
+            "socat": "exit 1",
+            "curl": "exit 1",
+            "docker": """
+echo "$*" >> "$CALLS"
+case "$*" in
+    "image inspect"*) echo 'aldeci ["/app/scripts/docker-entrypoint.sh"]' ;;
+    *" ps -q aldeci")
+        if [[ $EXISTING == yes || -e $STARTED ]]; then echo test-id; fi ;;
+    *" up -d "*) touch "$STARTED" ;;
+    "network inspect"*) echo true ;;
+    "inspect"*len*) echo 1 ;;
+    "inspect"*) echo 192.0.2.1 ;;
+esac
+""",
+        }.items():
+            command = tmp_path / tool
+            command.write_text("#!/bin/bash\n" + body + "\n")
+            command.chmod(0o700)
+        for number, (busy, existing) in enumerate(
+            [("yes", "no"), ("no", "yes"), ("no", "no")]
+        ):
+            calls = tmp_path / f"calls-{number}"
+            result = subprocess.run(
+                ["bash", str(REPO_ROOT / "deploy/onprem/serve-local.sh")],
+                env={
+                    "PATH": f"{tmp_path}:{os.defpath}",
+                    "DOCKER_HOST": "unix:///unused",
+                    "ALDECI_IMAGE": "aldeci:local",
+                    "FIXOPS_API_TOKEN": "a" * 40,
+                    "FIXOPS_JWT_SECRET": "b" * 40,
+                    "CALLS": str(calls),
+                    "STARTED": str(tmp_path / f"started-{number}"),
+                    "BUSY": busy,
+                    "EXISTING": existing,
+                },
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            assert result.returncode != 0
+            assert "preflight passed" in result.stdout
+            log = calls.read_text()
+            assert (" up -d " in log) == (busy == "no")
+            assert (" stop aldeci" in log) == (busy == existing == "no")
+            assert " down" not in log
+            expected = (
+                "port 8000 is in use" if busy == "yes" else "bridge is unreachable"
+            )
+            assert expected in result.stderr
 
     def test_production_image_starts_api_only(self):
         dockerfile = _read(REPO_ROOT / "Dockerfile")
@@ -300,6 +355,7 @@ class TestSeedDemoData:
         ]
         env = services["aldeci"]["environment"]
         assert env["ENVIRONMENT"] == "production"
+        assert env["FIXOPS_DEPLOYMENT_PROFILE"] == "production"
         assert env["ALDECI_SEED_DEMO"] == "0"
 
     def test_onprem_starts_only_api_without_fixture_mounts(self):

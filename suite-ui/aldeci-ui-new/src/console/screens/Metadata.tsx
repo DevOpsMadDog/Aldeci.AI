@@ -124,8 +124,160 @@ const gapLabels: Record<keyof Report["counts"], string> = {
   invalid_date: "Invalid last-seen date",
 };
 
+type GapFilter = "all" | keyof Report["counts"];
+type RecordPage = {
+  page: number;
+  page_size: number;
+  check: GapFilter;
+  total: number;
+  records: Report["examples"];
+  snapshot: string;
+};
+
+// Read a single page on demand, keyed to the visible report. Do not add
+// browsed identifiers to the ten-example JSON export or the approval history.
+function GapRecords({ report }: { report: Report }) {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<GapFilter>("all");
+  const [page, setPage] = useState<RecordPage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const last = page ? Math.ceil(page.total / page.page_size) : 0;
+  const checks = [...report.rule.fields, "stale", "invalid_date"] as const;
+  async function load(number: number, check: GapFilter) {
+    setBusy(true);
+    setError(null);
+    setFilter(check);
+    const { data, error: failure } = await apiPost<RecordPage>(base + "/records", {
+      rule: report.rule,
+      snapshot: report.snapshot,
+      page: number,
+      check,
+    });
+    setBusy(false);
+    if (
+      !data ||
+      data.snapshot !== report.snapshot ||
+      data.check !== check ||
+      data.page !== number ||
+      data.total !== (check === "all" ? report.gaps : report.counts[check]) ||
+      !Array.isArray(data.records)
+    ) {
+      setPage(null);
+      setError(failure || "The returned records did not match this report. Refresh and try again.");
+      return;
+    }
+    setPage(data);
+  }
+  return (
+    <div className="mq-records">
+      <button
+        type="button"
+        className="al-link"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => {
+          setOpen(!open);
+          if (!open) void load(1, filter);
+          else setPage(null);
+        }}
+      >
+        {open ? "Hide records" : "Review records with gaps (" + fmt(report.gaps) + ")"}
+      </button>
+      {open && (
+        <div className="mq-stack" aria-busy={busy}>
+          <label>
+            Filter by check
+            <select
+              className="al-control"
+              value={filter}
+              disabled={busy}
+              onChange={(e) => void load(1, e.target.value as GapFilter)}
+            >
+              <option value="all">All gaps ({fmt(report.gaps)})</option>
+              {checks.map((key) => (
+                <option key={key} value={key} disabled={!report.counts[key]}>
+                  {gapLabels[key]} ({fmt(report.counts[key] ?? 0)})
+                </option>
+              ))}
+            </select>
+          </label>
+          {error && <p role="alert">{error}</p>}
+          {busy && <p role="status">Loading records…</p>}
+          {page && (
+            <>
+              <div className="mq-row">
+                <p role="status">
+                  Page {fmt(page.page)} of {fmt(last)} · {fmt(page.total)} records
+                </p>
+                <nav aria-label="Record pages">
+                  <button
+                    className="al-control"
+                    disabled={busy || page.page === 1}
+                    onClick={() => load(1, filter)}
+                  >
+                    First
+                  </button>
+                  <button
+                    className="al-control"
+                    disabled={busy || page.page === 1}
+                    onClick={() => load(page.page - 1, filter)}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    className="al-control"
+                    disabled={busy || page.page === last}
+                    onClick={() => load(page.page + 1, filter)}
+                  >
+                    Next
+                  </button>
+                  <button
+                    className="al-control"
+                    disabled={busy || page.page === last}
+                    onClick={() => load(last, filter)}
+                  >
+                    Last
+                  </button>
+                </nav>
+              </div>
+              {!busy && (
+                <div className="mq-record-list" tabIndex={0} role="region" aria-label="Records with gaps">
+                  <table aria-label="Records with gaps">
+                    <thead>
+                      <tr>
+                        <th>Record ID</th>
+                        <th>Gaps</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {page.records.map(({ id, missing }) => (
+                        <tr key={id}>
+                          <td>{id}</td>
+                          <td>
+                            {missing
+                              .map((key) => gapLabels[key as keyof typeof gapLabels] ?? key)
+                              .join(", ")}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <small>
+                Verify corrections in the source system. JSON exports include only the first ten examples.
+              </small>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function QualityReport({ report, policy }: { report: Report; policy?: Policy }) {
-  const { total, complete, gaps, counts, rule, examples } = report;
+  const { total, complete, gaps, counts, rule } = report;
   const checks = [...rule.fields, "stale", "invalid_date"] as const;
   const baseline = policy?.baseline;
   return (
@@ -155,7 +307,9 @@ function QualityReport({ report, policy }: { report: Report; policy?: Policy }) 
             )}
           </p>
           {policy?.snapshot !== report.snapshot && (
-            <small>Inputs changed. A lower gap count does not necessarily mean records were corrected.</small>
+            <small>
+              Inputs changed. A lower gap count does not necessarily mean records were corrected.
+            </small>
           )}
         </div>
       )}
@@ -197,29 +351,7 @@ function QualityReport({ report, policy }: { report: Report; policy?: Policy }) 
               })}
             </dl>
           </div>
-          {examples.length > 0 && (
-            <details>
-              <summary>Example records ({Math.min(10, examples.length)})</summary>
-              <table aria-label="Example records with gaps">
-                <thead>
-                  <tr>
-                    <th>Record ID</th>
-                    <th>Gaps</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {examples.slice(0, 10).map(({ id, missing }) => (
-                    <tr key={id}>
-                      <td>{id}</td>
-                      <td>
-                        {missing.map((key) => gapLabels[key as keyof typeof gapLabels] ?? key).join(", ")}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
-          )}
+          {gaps > 0 && <GapRecords key={report.snapshot} report={report} />}
         </>
       )}
       <p>

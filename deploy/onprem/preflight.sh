@@ -20,6 +20,8 @@ done
 
 command -v docker >/dev/null || fail 'Install Docker Engine and the Compose plugin.'
 command -v socat >/dev/null || fail 'Install the site-approved socat package for the local listener.'
+command -v curl >/dev/null || fail 'Install curl for local health checks.'
+command -v ss >/dev/null || fail 'Install iproute2 for the host listener check.'
 [[ $(uname -s) == Linux ]] || fail 'Use a native Linux host with local bridge access.'
 endpoint=${DOCKER_HOST:-}
 if [[ -n ${DOCKER_CONTEXT:-} || -z $endpoint ]]; then

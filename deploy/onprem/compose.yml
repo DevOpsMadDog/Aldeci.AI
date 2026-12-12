@@ -12,6 +12,7 @@ services:
     networks: [local]
     environment:
       ENVIRONMENT: production
+      FIXOPS_DEPLOYMENT_PROFILE: production
       FIXOPS_MODE: enterprise
       FIXOPS_WORKERS: "1"
       FIXOPS_ALLOWED_ORIGINS: "http://127.0.0.1:8000"

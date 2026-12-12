@@ -293,7 +293,7 @@ jobs:
           stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
           ./serve-local.sh &
           listener=$!
-          trap 'kill "$listener" 2>/dev/null || true; "${stack[@]}" down -v' EXIT
+          trap 'kill "$listener" 2>/dev/null || true; wait "$listener" || true; "${stack[@]}" down -v' EXIT
           deadline=$((SECONDS + 300))
           until curl -fs --max-time 3 http://127.0.0.1:8000/health >/dev/null; do
             kill -0 "$listener"

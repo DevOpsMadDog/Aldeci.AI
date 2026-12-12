@@ -36,6 +36,8 @@ class RecoveryTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+        if success:
+            self.assertEqual(result.stdout.strip(), f"{args[0]} OK: {args[-1]}")
         return result.stderr
 
     def test_live_wal_snapshot_includes_only_committed_rows(self):

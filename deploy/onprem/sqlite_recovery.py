@@ -16,6 +16,15 @@ def sidecar(path: Path) -> Path:
     return Path(str(path) + ".sha256")
 
 
+def sync_path(path: Path) -> None:
+    """Flush a staged file or its published directory entry on the Linux host."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def check_path(path: Path, *, new: bool) -> None:
     if path.name.endswith(JOURNALS):
         raise ValueError(f"not a database filename: {path}")
@@ -68,6 +77,8 @@ def backup(source: Path, snapshot: Path) -> None:
         staged_hash = sidecar(staged)
         staged_hash.touch(mode=0o600)
         staged_hash.write_bytes(digest(staged))
+        sync_path(staged)
+        sync_path(staged_hash)
         # Hard links publish complete files without replacing a concurrent output.
         os.link(staged_hash, checksum)
         try:
@@ -75,6 +86,7 @@ def backup(source: Path, snapshot: Path) -> None:
         except OSError:
             checksum.unlink()
             raise
+    sync_path(snapshot.parent)
 
 
 def restore(snapshot: Path, destination: Path) -> None:
@@ -87,7 +99,9 @@ def restore(snapshot: Path, destination: Path) -> None:
         if digest(staged) != expected:
             raise ValueError("restored copy does not match the verified snapshot")
         check_integrity(staged)
+        sync_path(staged)
         os.link(staged, destination)
+    sync_path(destination.parent)
 
 
 def main() -> None:
@@ -111,7 +125,8 @@ def main() -> None:
             verify(args.snapshot)
     except (OSError, sqlite3.Error, ValueError) as error:
         parser.exit(1, f"{args.command} failed: {error}\n")
-    print(f"{args.command} OK: {args.snapshot}")
+    output = args.destination if args.command == "restore" else args.snapshot
+    print(f"{args.command} OK: {output}")
 
 
 if __name__ == "__main__":

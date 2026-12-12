@@ -79,9 +79,62 @@ try {
     return page;
   }
   const click = (p, name) => p.getByRole("button", { name, exact: true }).click();
+  async function browse(page, capture = false) {
+    await click(page, "Review records with gaps (5,000)");
+    const rows = page.getByRole("table", { name: "Records with gaps" }).locator("tbody tr");
+    await rows.first().getByText("qa-00000", { exact: true }).waitFor();
+    assert.equal(await rows.count(), 25);
+    await page.getByLabel("Filter by check").selectOption("assigned_to");
+    await page.getByText("Page 1 of 200 · 5,000 records", { exact: true }).waitFor();
+    const nav = page.getByRole("navigation", { name: "Record pages" });
+    await click(nav, "Next");
+    await rows.first().getByText("qa-00050", { exact: true }).waitFor();
+    if (capture && process.env.ALDECI_QA_CAPTURE_DIR) {
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 1440, height: 1720 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const content = await page.locator(".mq").boundingBox();
+      assert(content && content.y + content.height < 1720, "Incomplete approval capture");
+      await page.screenshot({
+        path: join(process.env.ALDECI_QA_CAPTURE_DIR, "ALDECI-Metadata-Approval-QA.png"),
+        animations: "disabled",
+      });
+      await page.setViewportSize(viewport);
+    }
+    await click(nav, "Last");
+    await rows.last().getByText("qa-09998", { exact: true }).waitFor();
+    assert(await nav.getByRole("button", { name: "Next" }).isDisabled());
+    await click(nav, "Previous");
+    await rows.last().getByText("qa-09948", { exact: true }).waitFor();
+    await click(nav, "First");
+    await rows.first().getByText("qa-00000", { exact: true }).waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await click(page, "Hide records");
+  }
   const author = await open("author", 1440);
   await click(author, "Preview rule");
   await author.getByText("10,000", { exact: true }).first().waitFor();
+  if (process.env.ALDECI_QA_TIMING === "1") {
+    const elapsed = [];
+    const snapshots = new Set();
+    for (let i = 0; i < 20; i++) {
+      const response = author.waitForResponse((r) => r.url().endsWith("/metadata/preview"));
+      const start = performance.now();
+      await click(author, "Preview rule");
+      const report = await (await response).json();
+      await author.getByRole("button", { name: "Submit proposal" }).waitFor();
+      elapsed.push(performance.now() - start);
+      snapshots.add(report.snapshot);
+      assert.equal(report.gaps, 5000);
+    }
+    elapsed.sort((a, b) => a - b);
+    assert.equal(snapshots.size, 1);
+    console.log("20 warm previews in ms:", JSON.stringify({
+      median: Math.round((elapsed[9] + elapsed[10]) / 2),
+      p95: Math.round(elapsed[18]),
+      distinctSnapshots: snapshots.size,
+    }));
+  }
   await click(author, "Submit proposal");
   await click(author, "Preview proposal v1");
   await author.getByText("Gaps by check").waitFor();
@@ -92,6 +145,7 @@ try {
   await click(reviewer, "Approve v1");
   await reviewer.getByText("Approved", { exact: true }).waitFor();
   assert(await reviewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await browse(reviewer);
   const reader = await open("reader", 1280);
   async function exported() {
     await reader.getByText("Approved", { exact: true }).waitFor();
@@ -108,6 +162,8 @@ try {
     return report.snapshot;
   }
   const digest = await exported();
+  await browse(reader, true);
+  assert.equal(await exported(), digest);
   await reader.reload();
   assert.equal(await exported(), digest);
   await reader.getByLabel("Maximum age (days)").fill("14");
@@ -141,7 +197,7 @@ try {
   await reviewer.getByText("Active report · v2", { exact: true }).waitFor();
   assert.deepEqual(failures, []);
   console.log(
-    "Metadata acceptance: 10,000 records, three roles, mobile, reload, export, baseline, version reuse and rejection passed.",
+    "Metadata acceptance: 10,000 records, three roles, mobile, filtered pages, reload, bounded export, baseline, version reuse and rejection passed.",
   );
 } finally {
   clearTimeout(startup);

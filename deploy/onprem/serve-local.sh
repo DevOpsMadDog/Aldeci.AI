@@ -4,6 +4,25 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 ./preflight.sh
 stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
+bound=$(ss -H -ltn 'sport = :8000')
+[[ -z $bound ]] || { echo 'Host port 8000 is in use. No changes made.' >&2; exit 1; }
+existing=$("${stack[@]}" ps -q aldeci)
+ready=false
+listener=
+cleanup() {
+    if [[ -n $listener ]]; then
+        kill "$listener" 2>/dev/null || true
+        wait "$listener" 2>/dev/null || true
+    fi
+    # Do not stop a previously running installation on a failed reattachment.
+    if [[ $ready == false && -z $existing ]]; then
+        echo 'Launch failed. Stopping the newly started service; retaining its volume.' >&2
+        "${stack[@]}" stop aldeci || echo 'Check the Compose service state manually.' >&2
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 "${stack[@]}" up -d --no-build --pull never --wait --wait-timeout 270
 id=$("${stack[@]}" ps -q aldeci)
 [[ -n $id && $id != *$'\n'* ]] || { echo 'Expected one ALDECI container.' >&2; exit 1; }
@@ -17,8 +36,19 @@ address=$(docker inspect --format '{{with index .NetworkSettings.Networks "aldec
     { echo 'Missing application bridge IPv4 address.' >&2; exit 1; }
 curl --noproxy '*' -fsS --max-time 5 "http://$address:8000/health" >/dev/null ||
     { echo 'The local Docker bridge is unreachable from this host.' >&2; exit 1; }
-echo 'Starting the ALDECI loopback listener on http://127.0.0.1:8000/'
 # The listener has no need for the operator environment or Docker credentials.
-exec env -i PATH=/usr/bin:/bin "$(command -v socat)" \
+env -i PATH=/usr/bin:/bin "$(command -v socat)" \
     TCP4-LISTEN:8000,bind=127.0.0.1,reuseaddr,fork,max-children=128 \
-    "TCP4:$address:8000,connect-timeout=5"
+    "TCP4:$address:8000,connect-timeout=5" &
+listener=$!
+for attempt in {1..10}; do
+    kill -0 "$listener" 2>/dev/null || { echo 'The local listener exited.' >&2; exit 1; }
+    if curl --noproxy '*' -fs --max-time 3 http://127.0.0.1:8000/health >/dev/null; then
+        ready=true
+        break
+    fi
+    sleep 0.25
+done
+[[ $ready == true ]] || { echo 'Loopback health check failed.' >&2; exit 1; }
+echo 'ALDECI is ready on http://127.0.0.1:8000/'
+wait "$listener"

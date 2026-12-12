@@ -8,15 +8,16 @@ backup scope.
 
 ## Create and verify a snapshot
 
-Run from the repository root with Python 3.11+ and its standard SQLite module.
+Run from the transferred on-premises directory (in a source checkout,
+`cd deploy/onprem`) with Python 3.11+ and its standard SQLite module.
 Use local paths visible to the operator, not container paths unless running
 inside that container. Replace the example paths below. Prepare private output
 directories on a local filesystem supporting hard links, with enough free space
 for the copy. Choose a new name for each snapshot.
 
 ```sh
-python3 deploy/onprem/sqlite_recovery.py backup /data/metadata.db /backups/run-001.db
-python3 deploy/onprem/sqlite_recovery.py verify /backups/run-001.db
+python3 sqlite_recovery.py backup /data/metadata.db /backups/run-001.db
+python3 sqlite_recovery.py verify /backups/run-001.db
 ```
 
 The source opens read-only. SQLite's online backup API includes committed WAL
@@ -38,7 +39,7 @@ database or reuse a path with leftover SQLite journals. It verifies the snapshot
 and checks the staged copy before making the new file available.
 
 ```sh
-python3 deploy/onprem/sqlite_recovery.py restore /backups/run-001.db /rehearsal/new.db
+python3 sqlite_recovery.py restore /backups/run-001.db /rehearsal/new.db
 ```
 
 Check representative records and application compatibility in isolation.
@@ -52,7 +53,8 @@ leave a temporary directory or an unmatched checksum. Preserve the originals,
 investigate the failure and retry with a fresh destination. Never delete live
 journals to force a restore.
 
-Run the synthetic recovery tests without application dependencies:
+From the repository root on the build host, run the synthetic recovery tests
+without application dependencies:
 
 ```sh
 python3 tests/test_onprem_recovery.py -v

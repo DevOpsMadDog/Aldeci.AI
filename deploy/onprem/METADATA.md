@@ -54,6 +54,23 @@ The console's persona selector affects navigation, not authorization.
    the unsaved editor contents, not the active policy. Preview, submit and
    obtain a new approval. A rejection never displaces an active rule.
 
+## Work through the records
+
+Choose **Review records with gaps** on a preview or active report. Filter
+by a check and use the page controls to reach each matching record ID.
+The list shows all gaps for each displayed record, even when filtering by
+one check. Resolve the assignment or data issue in the authoritative system,
+then refresh the local inventory. The list does not edit source records.
+
+The read-only `POST /records` operation under the metadata base accepts
+`rule`, `snapshot`, a one-based integer `page` and an optional `check`
+(`all`, a selected field, `stale` or `invalid_date`). Each request rechecks
+the tenant's report. It returns at most 25 IDs and gap labels, ordered by
+ID, along with the matching total. A changed snapshot returns 409 instead
+of mixing records from different evaluations. Refresh or preview again.
+Each page reads the whole evaluation scope; measure large inventories before
+rollout. Browsing pages does not expand the report export.
+
 ## Record handling
 
 The authenticated base is `/api/v1/findings/console/metadata`. GET returns the
@@ -72,7 +89,8 @@ authenticity or protect against a privileged rewrite or truncation.
 
 ## Acceptance test
 
-On an isolated build host with Python dependencies, Node and Playwright Chromium
+On a build host with the project Python environment active as `python`,
+Node, access to an approved dependency mirror and Playwright Chromium
 installed, run from `suite-ui/aldeci-ui-new`:
 
 ```sh

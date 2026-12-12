@@ -28,6 +28,7 @@ _HEX = r"^[0-9a-f]{64}$"
 _MISSING = {"", "unknown", "none", "unassigned", "null", "n/a", "-"}
 _REVIEWERS = {"admin", "org_admin", "super_admin"}
 _AUTHORS = _REVIEWERS | {"security_analyst", "analyst"}
+_PAGE_SIZE = 25
 
 
 class Rule(BaseModel):
@@ -57,6 +58,13 @@ class Proposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
     rule: Rule
     snapshot: str = Field(pattern=_HEX)
+
+
+class RecordPage(Proposal):
+    page: int = Field(strict=True, ge=1, le=2147483647)
+    check: Literal[
+        "all", "assigned_to", "source_tool", "asset_id", "stale", "invalid_date"
+    ] = "all"
 
 
 class Review(BaseModel):
@@ -120,7 +128,7 @@ def _age_issue(raw, now, cutoff):
         return "invalid_date"
 
 
-def _report(db, org, rule):
+def _report(db, org, rule, *, page=None):
     # Stream a fixed projection of ordinary inventory metadata. Never read
     # source payloads or free-text issue descriptions into the report.
     now = _now()
@@ -128,6 +136,13 @@ def _report(db, org, rule):
     counts = dict.fromkeys([*rule.fields, "stale", "invalid_date"], 0)
     examples = []
     total = gaps = 0
+    offset = (page.page - 1) * _PAGE_SIZE if page else 0
+    selected = page.check if page else "all"
+    if selected != "all" and selected not in counts:
+        raise HTTPException(422, "Select a check enabled by the report.")
+    # Only arrays of fixed-order scalars are encoded in the row loop. Reuse
+    # an encoder rather than constructing one per row; preserve existing hashes.
+    encode = json.JSONEncoder(separators=(",", ":"), allow_nan=False).encode
     snapshot = hashlib.sha256(_canonical([org, rule.model_dump()]).encode())
     rows = db.execute(
         """SELECT id, assigned_to, source_tool, asset_id, last_seen
@@ -147,7 +162,7 @@ def _report(db, org, rule):
         # Include actual inputs and the age classification, not wall-clock
         # time. A recrossed threshold or changed field invalidates approval.
         snapshot.update(
-            _canonical(
+            encode(
                 [row["id"], row["last_seen"], [row[f] for f in rule.fields], missing]
             ).encode()
         )
@@ -155,8 +170,30 @@ def _report(db, org, rule):
             gaps += 1
             for field in missing:
                 counts[field] += 1
-            if len(examples) < 10:
+            if page:
+                if selected != "all" and selected not in missing:
+                    continue
+                position = gaps if selected == "all" else counts[selected]
+                if position <= offset or position > offset + _PAGE_SIZE:
+                    continue
+            if page or len(examples) < 10:
                 examples.append({"id": row["id"], "missing": missing})
+    if page:
+        if snapshot.hexdigest() != page.snapshot:
+            raise HTTPException(
+                409, "Records changed. Refresh the report or preview the rule again."
+            )
+        matched = gaps if selected == "all" else counts[selected]
+        if offset and offset >= matched:
+            raise HTTPException(422, "Page outside the selected results.")
+        return {
+            "snapshot": page.snapshot,
+            "check": selected,
+            "page": page.page,
+            "page_size": _PAGE_SIZE,
+            "total": matched,
+            "records": examples,
+        }
     return {
         "rule": rule.model_dump(),
         "as_of": now.isoformat(),
@@ -268,6 +305,14 @@ def preview(rule: Rule, request: Request, org: str = Depends(get_org_id)):
     _identity(request, org)
     with _transaction() as db:
         return _report(db, org, rule)
+
+
+@router.post("/records")
+def records(body: RecordPage, request: Request, org: str = Depends(get_org_id)):
+    """Read one bounded slice. Never combine pages from different reports."""
+    _identity(request, org)
+    with _transaction() as db:
+        return _report(db, org, body.rule, page=body)
 
 
 def _check_snapshot(db, org, rule, snapshot):
