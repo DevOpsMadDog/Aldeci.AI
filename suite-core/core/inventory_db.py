@@ -4,6 +4,7 @@ Inventory database manager using SQLite.
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -27,11 +28,14 @@ class InventoryDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Create or migrate the schema atomically across concurrent workers."""
+        with closing(self._get_connection()) as conn, conn:
+            # executescript can commit a prior transaction. Start the writer
+            # lock inside it and keep it through schema inspection and upgrade.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS applications (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -44,7 +48,8 @@ class InventoryDB:
                     tags TEXT,
                     metadata TEXT,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS services (
@@ -97,7 +102,6 @@ class InventoryDB:
                 CREATE INDEX IF NOT EXISTS idx_components_app ON components(application_id);
             """
             )
-            conn.commit()
             # Schema migration: ensure org_id column exists, backfill, and index.
             cols = {row[1] for row in conn.execute("PRAGMA table_info(applications)").fetchall()}
             if "org_id" not in cols:
@@ -107,10 +111,7 @@ class InventoryDB:
                 )
                 conn.execute("ALTER TABLE applications ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
                 conn.execute("UPDATE applications SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_applications_org_id ON applications(org_id)")
-                conn.commit()
-        finally:
-            conn.close()
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_applications_org_id ON applications(org_id)")
 
     def create_application(self, app: Application, org_id: str = "default") -> Application:
         """Create new application."""

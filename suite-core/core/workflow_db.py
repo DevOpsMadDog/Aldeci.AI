@@ -4,6 +4,7 @@ Workflow database manager using SQLite.
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -27,11 +28,13 @@ class WorkflowDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Create and upgrade the workflow schema as one transaction."""
+        with closing(self._get_connection()) as conn, conn:
+            # executescript can commit an earlier transaction. Lock in the
+            # script before inspecting the schema, not after it returns.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS workflows (
                     id TEXT PRIMARY KEY,
                     name TEXT UNIQUE NOT NULL,
@@ -41,7 +44,8 @@ class WorkflowDB:
                     enabled INTEGER NOT NULL,
                     created_by TEXT,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS workflow_executions (
@@ -62,9 +66,7 @@ class WorkflowDB:
                 CREATE INDEX IF NOT EXISTS idx_workflow_executions_status ON workflow_executions(status);
             """
             )
-            conn.commit()
-            # Schema migration: ensure org_id column exists, backfill, and index.
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(workflows)").fetchall()}
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(workflows)")}
             if "org_id" not in cols:
                 import logging as _l
                 _l.getLogger(__name__).warning(
@@ -72,10 +74,9 @@ class WorkflowDB:
                 )
                 conn.execute("ALTER TABLE workflows ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
                 conn.execute("UPDATE workflows SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_workflows_org_id ON workflows(org_id)")
-                conn.commit()
-        finally:
-            conn.close()
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_workflows_org_id ON workflows(org_id)"
+            )
 
     def create_workflow(self, workflow: Workflow, org_id: str = "default") -> Workflow:
         """Create new workflow."""

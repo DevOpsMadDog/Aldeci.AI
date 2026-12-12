@@ -17,6 +17,7 @@ import os
 import smtplib
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
@@ -94,17 +95,18 @@ def _migrate_org_id_columns(conn: sqlite3.Connection) -> None:
     Called immediately after executescript(_SCHEMA) so the column is present
     before any INSERT that references org_id.
     """
-    changed = False
-    for table in ("alert_rules", "notifications"):
-        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}  # nosec B608
-        if "org_id" not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")  # nosec B608
-            changed = True
-    if changed:
-        # Create indexes only after the column exists
+    with conn:
+        # Engine instances and other processes do not share a Python lock.
+        conn.execute("BEGIN IMMEDIATE")
+        for table in ("alert_rules", "notifications"):
+            cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}  # nosec B608
+            if "org_id" not in cols:
+                conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"  # nosec B608
+                )
+        # Repair any missing indexes from a partially completed legacy upgrade.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_rules_org ON alert_rules(org_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_notif_org ON notifications(org_id)")
-    conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -182,9 +184,26 @@ def _get_db(db_path: str = _DB_PATH) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(_SCHEMA)
-    _migrate_org_id_columns(conn)
+    try:
+        # Competing first opens can return SQLITE_BUSY immediately while
+        # switching journal modes, before SQLite's busy timeout takes effect.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL").fetchone()
+                break
+            except sqlite3.OperationalError as exc:
+                if (
+                    getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY
+                    or time.monotonic() >= deadline
+                ):
+                    raise
+                time.sleep(0.02)
+        conn.executescript(_SCHEMA)
+        _migrate_org_id_columns(conn)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 

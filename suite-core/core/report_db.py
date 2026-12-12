@@ -4,6 +4,7 @@ Report database manager using SQLite.
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -34,11 +35,14 @@ class ReportDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Create or migrate the schema atomically across concurrent workers."""
+        with closing(self._get_connection()) as conn, conn:
+            # executescript can commit a prior transaction. Start the writer
+            # lock inside it and keep it through both schema upgrades.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS reports (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -51,7 +55,8 @@ class ReportDB:
                     generated_by TEXT,
                     error_message TEXT,
                     created_at TEXT NOT NULL,
-                    completed_at TEXT
+                    completed_at TEXT,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS report_schedules (
@@ -65,7 +70,8 @@ class ReportDB:
                     next_run_at TEXT,
                     created_by TEXT,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS report_templates (
@@ -88,18 +94,16 @@ class ReportDB:
             if "org_id" not in cols_reports:
                 conn.execute("ALTER TABLE reports ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
                 conn.execute("UPDATE reports SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_reports_org_id ON reports(org_id)")
 
             # Schema migration: add org_id to report_schedules if missing (backfill 'default')
             cols_sched = {row[1] for row in conn.execute("PRAGMA table_info(report_schedules)").fetchall()}
             if "org_id" not in cols_sched:
                 conn.execute("ALTER TABLE report_schedules ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
                 conn.execute("UPDATE report_schedules SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_report_schedules_org_id ON report_schedules(org_id)")
 
-            conn.commit()
-        finally:
-            conn.close()
+            # Repair indexes even on partially migrated databases.
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_reports_org_id ON reports(org_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_report_schedules_org_id ON report_schedules(org_id)")
 
     def create_report(self, report: Report) -> Report:
         """Create new report."""

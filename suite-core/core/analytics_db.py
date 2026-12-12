@@ -4,6 +4,7 @@ Analytics database manager using SQLite.
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -34,12 +35,14 @@ class AnalyticsDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
-            # Step 1: create base tables (without org_id index — added after migration)
+        """Create or migrate the schema atomically across concurrent workers."""
+        with closing(self._get_connection()) as conn, conn:
+            # executescript can commit a pending transaction, so take the
+            # writer lock inside the script, before checking the schema.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS findings (
                     id TEXT PRIMARY KEY,
                     org_id TEXT NOT NULL DEFAULT 'default',
@@ -92,21 +95,14 @@ class AnalyticsDB:
                 CREATE INDEX IF NOT EXISTS idx_metrics_timestamp ON metrics(timestamp);
             """
             )
-            conn.commit()
-            # Step 2: migrate existing DBs that lack org_id column (created before this change)
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)").fetchall()}
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(findings)")}
             if "org_id" not in cols:
                 conn.execute(
                     "ALTER TABLE findings ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
                 )
-                conn.commit()
-            # Step 3: ensure org index exists (safe to run after migration)
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_findings_org ON findings(org_id)"
             )
-            conn.commit()
-        finally:
-            conn.close()
 
     def create_finding(self, finding: Finding) -> Finding:
         """Create new finding."""
