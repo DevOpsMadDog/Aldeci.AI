@@ -174,26 +174,99 @@ try {
   await click(author, "Preview proposal v1");
   await author.getByText("Gaps by check").waitFor();
   assert.equal(await author.getByRole("button", { name: "Approve v1" }).count(), 0);
-  const reviewer = await open("reviewer", 375);
+  // Use real keyboard events from sign-in through the first decision. Locator
+  // .press() or .focus() would skip any unreachable controls in the tab order.
+  const reviewer = await blank(375);
+  const decisions = [];
+  reviewer.on("request", (request) => {
+    if (request.method() === "POST" && request.url() === host + "/api/v1/findings/console/metadata/review") {
+      const { version, decision } = request.postDataJSON();
+      decisions.push([version, decision]);
+    }
+  });
+  const key = (name) => reviewer.keyboard.press(name);
+  const control = (name) => reviewer.getByRole("button", { name, exact: true });
+  async function visibleFocus(target) {
+    const result = await target.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return {
+        focused: document.activeElement === el && el.matches(":focus-visible"),
+        ring: parseFloat(style.outlineWidth) >= 2 && style.outlineStyle !== "none" &&
+          style.outlineColor !== "rgba(0, 0, 0, 0)",
+        visible: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+          el.contains(hit),
+        fits: document.documentElement.scrollWidth <= innerWidth && innerWidth === 375,
+      };
+    });
+    assert.deepEqual(result, { focused: true, ring: true, visible: true, fits: true }, target.toString());
+  }
+  async function tabTo(target, limit = 8) {
+    await target.waitFor();
+    for (let i = 0; i < limit; i++) {
+      await key("Tab");
+      if (await target.evaluate((el) => document.activeElement === el)) return visibleFocus(target);
+    }
+    assert.fail("Tab did not reach " + target.toString());
+  }
+  await reviewer.goto(host + "/console/overview");
+  await tabTo(control("API key"));
+  await key("Enter");
+  await tabTo(reviewer.locator("input[type=password]"));
+  await reviewer.keyboard.type(identities.reviewer);
+  await key("Enter");
+  await reviewer.getByRole("heading", { name: "Security overview" }).waitFor();
+  const menu = reviewer.getByRole("combobox", { name: "Choose workflow" });
+  await tabTo(menu);
+  assert.equal(await menu.inputValue(), "overview");
+  await key("m"); // Native select type-ahead, not the console's global shortcut.
+  await reviewer.getByRole("heading", { name: "Metadata quality" }).waitFor();
+  assert.equal(await menu.inputValue(), "metadata");
+  assert.equal(new URL(reviewer.url()).pathname, "/console/metadata");
+  await control("Preview rule").waitFor();
+  await visibleFocus(menu);
   const headings = await reviewer.locator(".mq h2").allTextContents();
   assert.equal(headings[0], "Pending proposals (1)");
-  await click(reviewer, "Preview proposal v1");
-  async function readProposalDigest(scope) {
+  async function readProposalDigest(scope, keyboard = false) {
     const toggle = scope.getByText("Proposal digest and data snapshot", { exact: true });
-    await toggle.click();
+    if (keyboard) await tabTo(toggle);
+    const expand = () => keyboard ? key("Enter") : toggle.click();
+    await expand();
+    if (keyboard) await visibleFocus(toggle);
     const digest = await scope.getByLabel("Proposal digest", { exact: true }).innerText();
     assert.match(digest, /^[0-9a-f]{64}$/);
     assert.equal(await scope.getByLabel("Data snapshot at submission").innerText(), proposed.snapshot);
     assert.notEqual(digest, proposed.snapshot);
     assert(await scope.page().evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await toggle.click();
+    await expand();
     return digest;
   }
-  const pinnedDigest = await readProposalDigest(reviewer.getByRole("article").filter({ hasText: "Close preview v1" }));
+  const pending = reviewer.getByRole("article").filter({ has: control("Preview proposal v1") });
+  const pinnedDigest = await readProposalDigest(pending, true);
   assert.equal(pinnedDigest, proposed.digest);
-  await reviewer.getByLabel("Review reason").fill("Checked completeness and attribution");
-  await click(reviewer, "Approve v1");
+  await tabTo(control("Preview proposal v1"), 1);
+  await key("Enter");
+  const reason = reviewer.getByRole("textbox", { name: "Review reason" });
+  await reason.waitFor();
+  await visibleFocus(control("Close preview v1"));
+  const approve = control("Approve v1");
+  const reject = control("Reject v1");
+  assert(await approve.isDisabled() && await reject.isDisabled());
+  await tabTo(reason);
+  await reviewer.keyboard.type("Checked v1 completeness and attribution");
+  await tabTo(approve, 1);
+  await tabTo(reject, 1);
+  await key("Shift+Tab");
+  await visibleFocus(approve);
+  assert.deepEqual(decisions, []);
+  await key("Enter");
   await reviewer.getByText("Approved", { exact: true }).waitFor();
+  await visibleFocus(reviewer.getByRole("status").filter({ hasText: "Version 1 approved." }));
+  assert.deepEqual(decisions, [[1, "approved"]]);
+  assert.equal(await reject.count(), 0);
+  assert.equal(await approve.count(), 0);
+  console.log("375px keyboard-only reviewer: menu, digest, preview, reason, both controls and one approval passed.");
   assert.equal(await readProposalDigest(reviewer.getByRole("article").filter({ hasText: "Approved" })), pinnedDigest);
   assert.equal(await readProposalDigest(reviewer.getByRole("region", { name: "Evidence handoff" })), pinnedDigest);
   assert(await reviewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -284,6 +357,7 @@ try {
   await click(reviewer, "Reject v3");
   await reviewer.getByText("Rejected", { exact: true }).waitFor();
   await reviewer.getByText("Active report · v2", { exact: true }).waitFor();
+  assert.deepEqual(decisions, [[1, "approved"], [2, "approved"], [3, "rejected"]]);
   assert.deepEqual(failures, []);
   console.log(
     "Metadata acceptance: 10,000 records, three roles, mobile, filtered pages, reload, bounded export, baseline, version reuse and rejection passed.",

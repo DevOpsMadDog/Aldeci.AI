@@ -24,6 +24,13 @@
   flex: 1 1 180px;
   min-width: 0;
 }
+.mq .al-control[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.5;
+}
+.mq > .mq-row [role="status"] {
+  scroll-margin-top: 85px;
+}
 .mq-handoff > div {
   flex-basis: 400px;
 }

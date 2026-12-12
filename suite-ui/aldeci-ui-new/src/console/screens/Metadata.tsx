@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { apiGet, apiPost } from "../api";
 import { fmt } from "../portfolio";
@@ -673,8 +673,13 @@ function Proposal({ policy, data, actions }: { policy: Policy; data: Overview; a
         <button
           className="al-control"
           aria-expanded={!!report}
-          disabled={actions.busy}
-          onClick={() => (report ? clear() : preview(policy.rule))}
+          aria-disabled={actions.busy}
+          onClick={() => {
+            // Native disabled blurs the button while its preview loads.
+            if (actions.busy) return;
+            if (report) clear();
+            else void preview(policy.rule);
+          }}
         >
           {report ? "Close preview" : "Preview proposal"} v{version}
         </button>
@@ -739,9 +744,14 @@ export function MetadataScreen() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const notice = useRef<HTMLDivElement>(null);
   const [revision, setRevision] = useState(0);
   const [source, setSource] = useState<Policy | null>(null);
   const [editId, setEditId] = useState(0);
+  useEffect(() => {
+    // A saved proposal or decision removes the control that triggered it.
+    if (message && document.activeElement === document.body) notice.current?.focus();
+  }, [message]);
   function reload(notice = "") {
     setSource(null);
     setBusy(true);
@@ -772,7 +782,7 @@ export function MetadataScreen() {
   return (
     <div className="mq">
       <div className="mq-row">
-        <div role="status">
+        <div ref={notice} role="status" tabIndex={-1}>
           {message && <span className="mq-good">{message} </span>}
           {busy
             ? data
