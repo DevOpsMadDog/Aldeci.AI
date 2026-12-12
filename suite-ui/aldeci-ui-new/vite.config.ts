@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
@@ -6,7 +6,19 @@ import path from 'path';
 export default defineConfig({
   // VITE_BASE=./ for sub-path / reverse-proxy deployments (see src/lib/app-root.ts)
   base: process.env.VITE_BASE || '/',
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    {
+      name: 'prevent-embedded-credentials',
+      apply: 'build',
+      config(_, { mode }) {
+        if (loadEnv(mode, process.cwd(), 'VITE_API_KEY').VITE_API_KEY?.trim()) {
+          throw new Error('Do not embed an API key in a browser build. Use ALDECI sign-in.');
+        }
+      },
+    },
+    react(),
+    tailwindcss(),
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

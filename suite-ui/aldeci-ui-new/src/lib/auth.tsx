@@ -9,6 +9,7 @@
  */
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { APP_ROOT } from "./app-root";
 import {
   authApi,
   buildApiUrl,
@@ -194,7 +195,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStoredAuthStrategy("token");
         setStoredAuthToken(apiKey);
       }
-      return userFromStorage() ?? { id: "api-key", email: "", first_name: "API", last_name: "User", role: "admin" as UserRole };
+      // A key without an API-confirmed identity is not a session.
+      return userFromStorage();
     }
     return null;
   });
@@ -294,7 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStoredAuthStrategy("token");
     persistUser(null);
     setUser(null);
-    window.location.assign("/login");
+    if (import.meta.env.VITE_LEGACY_UI === "1") window.location.assign(APP_ROOT.href);
   }, []);
 
   const hasRole = useCallback((...roles: UserRole[]) => {

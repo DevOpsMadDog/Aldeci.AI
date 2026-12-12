@@ -190,12 +190,12 @@ jobs:
             fixops-test:${{ github.sha }}
 
           # Wait for server to start with retry loop
-          for i in {1..30}; do
-            if curl -sf http://localhost:8000/health; then
+          for i in {1..180}; do
+            if curl -sf --max-time 3 http://localhost:8000/health; then
               echo "Server is healthy!"
               break
             fi
-            echo "Waiting for server... attempt $i/30"
+            echo "Waiting for server... attempt $i/180"
             sleep 1
           done
 
@@ -203,7 +203,8 @@ jobs:
           curl -f http://localhost:8000/health || (docker logs aldeci-api && exit 1)
 
           # Test API key auth
-          curl -sf -H "X-API-Key: test-token" http://localhost:8000/api/v1/nerve-center/overlay || echo "overlay check skipped"
+          curl -fsS -H "X-API-Key: test-token" "http://localhost:8000/api/v1/findings/console/open?limit=0" |
+            python3 -c 'import json,sys; x=json.load(sys.stdin); assert sum(x["by_severity"].values()) == x["total"]'
 
           # Cleanup
           docker stop aldeci-api
@@ -229,12 +230,12 @@ jobs:
 
       - name: Wait for API health
         run: |
-          for i in {1..60}; do
+          for i in {1..180}; do
             if curl -sf http://localhost:8000/health; then
               echo "✅ API healthy after ${i}s"
               break
             fi
-            if [[ $i -eq 60 ]]; then
+            if [[ $i -eq 180 ]]; then
               echo "❌ API failed to start"
               docker compose -f docker-compose.yml logs aldeci
               exit 1
@@ -271,16 +272,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build air-gapped image
-        run: docker build -f Dockerfile -t fixops:local .
+        run: docker build -f Dockerfile -t aldeci:local .
 
       - name: Run air-gapped test
         run: |
-          docker compose -f docker-compose.yml up -d aldeci
+          ALDECI_IMAGE=aldeci:local docker compose -f docker-compose.yml up -d --no-build aldeci
           # Wait for healthy
-          for i in {1..60}; do
+          for i in {1..180}; do
             HEALTH=$(docker inspect --format='{{.State.Health.Status}}' aldeci-api 2>/dev/null) || HEALTH="unknown"
             [[ "$HEALTH" == "healthy" ]] && break
-            [[ $i -eq 60 ]] && { docker compose -f docker-compose.yml logs aldeci; exit 1; }
+            [[ $i -eq 180 ]] && { docker compose -f docker-compose.yml logs aldeci; exit 1; }
             sleep 1
           done
           # Validate key API endpoint

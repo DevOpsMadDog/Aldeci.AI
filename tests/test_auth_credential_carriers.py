@@ -17,7 +17,7 @@ import time
 
 import jwt
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
 SECRET = "x" * 48
@@ -46,8 +46,12 @@ def _client(dep) -> TestClient:
     app = FastAPI()
 
     @app.get("/probe", dependencies=[Depends(dep)])
-    async def probe() -> dict:
-        return {"reached": True}
+    async def probe(request: Request) -> dict:
+        return {
+            "reached": True,
+            "tenant": getattr(request.state, "org_id", None),
+            "role": getattr(request.state, "user_role", None),
+        }
 
     return TestClient(app, raise_server_exceptions=False)
 
@@ -101,3 +105,34 @@ def test_valid_x_api_key_jwt_wins_over_injected_authorization(
 @pytest.mark.parametrize("dep_index", [0, 1])
 def test_no_credential_is_refused(configured, dep_index) -> None:
     assert _client(_deps()[dep_index]).get("/probe").status_code == 401
+
+
+@pytest.mark.parametrize("dep_index", [0, 1])
+def test_managed_key_retains_tenant_and_role(
+    configured, dep_index, tmp_path, monkeypatch
+) -> None:
+    from core.key_manager import KeyManager
+
+    monkeypatch.setenv("FIXOPS_DATA_DIR", str(tmp_path))
+    _, key = KeyManager().create_key("user", "integration", org_id="tenant-one")
+    client = _client(_deps()[dep_index])
+    response = client.get("/probe", headers={"Authorization": f"Bearer {key}"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "reached": True,
+        "tenant": "tenant-one",
+        "role": "viewer",
+    }
+    chosen = client.get(
+        "/probe", headers={"X-API-Key": _jwt(), "Authorization": f"Bearer {key}"}
+    )
+    assert chosen.status_code == 200 and chosen.json()["role"] == "admin"
+
+
+def test_jwt_only_strategy_accepts_standard_header(configured, monkeypatch):
+    monkeypatch.setenv("FIXOPS_AUTH_STRATEGY", "jwt")
+    client = _client(_deps()[1])
+    assert (
+        client.get("/probe", headers={"Authorization": f"Bearer {_jwt()}"}).status_code
+        == 200
+    )

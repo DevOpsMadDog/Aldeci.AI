@@ -1,5 +1,5 @@
 /**
- * The nine flows, and who does each one.
+ * An overview, nine workflows, and the relevant roles.
  *
  * Navigation is organised around what a person came here to DO, not around the
  * shape of the backend. That inversion is the whole point: 300 screens grew
@@ -46,6 +46,14 @@ export interface Flow {
 
 export const FLOWS: Flow[] = [
   {
+    id: "overview",
+    label: "Security overview",
+    purpose: "Open findings by severity, asset and supporting evidence.",
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/open"],
+    hotkey: "0",
+  },
+  {
     id: "ingest",
     label: "Bring findings in",
     purpose: "Upload scanner output or connect a source. Nothing else works until this does.",
@@ -56,15 +64,15 @@ export const FLOWS: Flow[] = [
   {
     id: "triage",
     label: "Work the queue",
-    purpose: "Every open finding, deduplicated, with the decision already made for you.",
-    personas: ["analyst", "developer", "risk"],
+    purpose: "Search open findings and review the evidence behind each decision.",
+    personas: ["analyst", "developer", "risk", "executive"],
     endpoints: ["/api/v1/findings", "/api/v1/security-findings/summary", "/api/v1/deduplication/stats"],
     hotkey: "2",
   },
   {
     id: "decide",
     label: "See the verdict",
-    purpose: "Reachability crossed with exploit evidence — act now, schedule, watch or defer.",
+    purpose: "Review evidence quality and unresolved reachability across open findings.",
     personas: ["analyst", "risk", "threat-intel", "executive"],
     endpoints: ["/api/v1/pipeline/stages", "/api/v1/risk-scoring/summary", "/api/v1/findings"],
     hotkey: "3",

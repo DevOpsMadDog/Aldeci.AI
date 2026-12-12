@@ -1,38 +1,7 @@
-/**
- * Work the queue — the spine, and what a customer actually pays for.
- *
- * The list leads with the VERDICT, not the severity. Severity is what every
- * scanner already gave them; the verdict is reachability crossed with exploit
- * evidence, and it is the only column that tells someone what to do tonight.
- */
-
-import { useEffect, useState } from "react";
-
-import { apiGet, type Result } from "../api";
-import { Metric, Mono, Panel, Resolve, Severity, Verdict } from "../primitives";
-
-interface Finding {
-  id?: string;
-  finding_id?: string;
-  title?: string;
-  severity?: string;
-  status?: string;
-  cve_id?: string;
-  package_name?: string;
-  asset_id?: string;
-  source_tool?: string;
-  exploitability?: string;
-  exploitability_confidence?: string;
-  epss_score?: number | null;
-  kev_listed?: number | boolean | null;
-  reachability_verdict?: string;
-}
-
-interface FindingsResponse {
-  total?: number;
-  findings?: Finding[];
-  items?: Finding[];
-}
+import { useContext, useState } from "react";
+import { Search } from "lucide-react";
+import { levels, Scope, ScopePicker, usePortfolio, fmt, Pager, type Finding } from "../portfolio";
+import { Metric, Panel, Resolve, Severity, Verdict } from "../primitives";
 
 function Evidence({
   epss,
@@ -62,173 +31,111 @@ function Evidence({
   );
 }
 
+
 export function TriageScreen() {
-  const [findings, setFindings] = useState<Result<FindingsResponse>>({
-    state: "loading", data: null, error: null, source: "/api/v1/findings",
-  });
-  const [dedup, setDedup] = useState<Result<Record<string, unknown>>>({
-    state: "loading", data: null, error: null, source: "/api/v1/deduplication/stats",
-  });
+  return <Queue />;
+}
 
-  useEffect(() => {
-    apiGet<FindingsResponse>("/api/v1/findings").then(setFindings);
-    apiGet<Record<string, unknown>>("/api/v1/deduplication/stats").then(setDedup);
-  }, []);
+function EvidenceSource({row}: {row:Finding}) {
+  return <Evidence epss={row.epss_score} kev={row.kev_listed}/>;
+}
 
-  const rows = findings.data?.findings ?? findings.data?.items ?? [];
-  const byVerdict = rows.reduce<Record<string, number>>((acc, f) => {
-    const key = f.exploitability ?? "not_assessed";
-    acc[key] = (acc[key] ?? 0) + 1;
-    return acc;
-  }, {});
-
-  return (
-    <div className="space-y-5">
-      {/*
-        COUNTERS ONLY WHEN THE FETCH ACTUALLY SUCCEEDED.
-        These read findings.data directly, so a failed request left data null,
-        rows [], and every tile rendered a confident 0 — "Act now: 0" reads as
-        "nothing to do tonight" when the truth is "nothing loaded". Observed on
-        127.0.0.1:8001, where /api/v1/findings answered 403 and the screen still
-        showed four zeros with no indication anything was wrong.
-
-        The list below always used Resolve; the tiles above it bypassed it,
-        which is exactly how absence gets rendered as safety.
-      */}
-      {findings.state === "loading" || findings.state === "error" || findings.state === "unconfigured" ? (
-        <Panel title="Queue summary">
-          <Resolve
-            result={findings}
-            what="the queue summary"
-            empty={{
-              headline: "No findings yet.",
-              because:
-                "Nothing has been ingested for this tenant, so there is nothing to count.",
-            }}
-          >
-            {() => null}
-          </Resolve>
-        </Panel>
-      ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-          <Panel title="Act now">
-            <Metric
-              value={byVerdict.act_now ?? 0}
-              label="reachable and exploited"
-              tone={byVerdict.act_now ? "urgent" : "muted"}
-            />
+export function Queue({decisions=false}:{decisions?:boolean}) {
+  const {filters} = useContext(Scope);
+  const [severity, setSeverity] = useState(decisions ? "" : filters.severity ?? "");
+  const [asset, setAsset] = useState(decisions ? undefined : filters.asset);
+  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [offset,setOffset] = useState(0);
+  const {result,refresh} = usePortfolio(25,offset,{asset,severity},query);
+  const reset = () => {
+    setAsset(undefined); setSeverity(""); setQuery(""); setDraft(""); setOffset(0);
+  };
+  return <div className="space-y-5">
+    <form className="al-tools" onSubmit={e=>{e.preventDefault();setOffset(0);setQuery(draft.trim());}}>
+      <ScopePicker/>
+      <select aria-label="Filter severity" className="al-control" value={severity}
+        onChange={e=>{setOffset(0);setSeverity(e.target.value);}}>
+        <option value="">All severities</option>
+        {Array.from(new Set([...levels, severity])).filter(Boolean).map(s=>
+          <option key={s} value={s}>{s[0].toUpperCase()+s.slice(1)}</option>)}
+      </select>
+      <input className="al-control al-query" value={draft} onChange={e=>setDraft(e.target.value)}
+        aria-label="Search findings" maxLength={150} placeholder="Search title, asset, CVE or package"/>
+      <button className="al-control" type="submit"><Search size={15}/>Search</button>
+      <button className="al-control" type="button" onClick={refresh}>Refresh</button>
+      {(severity || asset!==undefined || query || draft || offset>0) &&
+        <button className="al-link" type="button" onClick={reset}>Clear filters</button>}
+    </form>
+    {(asset!==undefined || query) && <p className="text-sm text-cyan-200 break-all">
+      {asset!==undefined && "Asset: " + (asset || "Unassigned")} {query && "Search: " + query}
+    </p>}
+    <Resolve result={result} what="open findings" empty={{
+      headline:"No open findings in this view.",
+      because:"Check the asset scope or clear your filters to see other records.",
+    }}>
+      {d=>{
+        const counts = d.by_verdict;
+        const stats: [string,number,string][] = decisions ? [
+          ["Verdict recorded",d.assessed,"Including insufficient evidence"],
+          ["Measured",d.measured,"KEV or EPSS data"],
+          ["Estimated",d.estimated,"From severity"],
+          ["Not assessed",d.total-d.assessed,"No verdict recorded"],
+        ] : [
+          ["Act now",counts.act_now??0,"Recorded verdict"],
+          ["Schedule",counts.schedule??0,"Recorded verdict"],
+          ["Watch",counts.watch??0,"Recorded verdict"],
+          ["Reach unknown",counts.exploited_unknown_reach??0,"Flagged for review"],
+          ["Open total",d.total,"All matching records"],
+        ];
+        return <>
+          <div className={"grid grid-cols-2 gap-3 " + (decisions?"xl:grid-cols-4":"xl:grid-cols-5")}>
+            {stats.map(([title,n,label])=><Panel key={title} title={title}>
+              <Metric value={fmt(n)} label={label}/></Panel>)}
+          </div>
+          {decisions && <Panel title="Reachability" subtitle="Undetermined records remain in the queue.">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <Metric value={fmt(d.analysed)} label="Analysed"/>
+              <Metric value={fmt(d.reachable)} label="Reachable"/>
+              <Metric value={fmt(d.unreachable)} label="Unreachable"/>
+              <Metric value={fmt(d.undetermined)} label="Undetermined"/>
+            </div>
+          </Panel>}
+          <Panel title={decisions ? "Decision evidence" : "Open findings"}
+            subtitle="Newest first. Counts cover all matching records." right={fmt(d.total)+(d.total === 1 ? " record" : " records")}>
+            <div className="overflow-x-auto">
+              <table className="al-list">
+                <thead><tr>
+                  <th>Finding</th><th>Severity</th><th>Asset</th><th>Verdict</th>
+                  <th>Evidence</th><th>{decisions ? "Reachability" : "Source"}</th>
+                </tr></thead>
+                <tbody>
+                  {d.findings.map(f=><tr key={f.id}>
+                    <td>
+                      <details>
+                        <summary title={f.title}>{f.title || f.id}</summary>
+                        <div className="al-detail">
+                          <p>{f.title}</p>
+                          <p>Record: {f.id}</p>
+                          <p>Package: {f.package_name || "Not recorded"}</p>
+                          <p>Created: {f.created_at || "Not recorded"}</p>
+                        </div>
+                      </details>
+                      {f.cve_id && <small>{f.cve_id}</small>}
+                    </td>
+                    <td><Severity level={f.severity}/></td>
+                    <td>{f.asset_id || "Unassigned"}</td>
+                    <td><Verdict verdict={f.exploitability} confidence={f.exploitability_confidence}/></td>
+                    <td><EvidenceSource row={f}/></td>
+                    <td>{(decisions?f.reachability_verdict:f.source_tool) || "Not recorded"}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+            <Pager data={d} change={n=>{setOffset(n);window.scrollTo(0,0);}}/>
           </Panel>
-          <Panel title="Schedule">
-            <Metric value={byVerdict.schedule ?? 0} label="reachable, not exploited" />
-          </Panel>
-          <Panel title="Watch">
-            <Metric value={byVerdict.watch ?? 0} label="exploited, not reachable" />
-          </Panel>
-          {/*
-            exploited_unknown_reach had NO tile, so a queue containing a
-            MEASURED exploited CVE summarised as "Act now 0 / Schedule 0 /
-            Watch 0" — three zeros above a finding that is being exploited in
-            the wild. The row was listed below with its badge, but a reader
-            scanning the summary concludes nothing needs attention. Absence of
-            a tile is not absence of a threat.
-          */}
-          <Panel title="Exploited, reach unknown">
-            <Metric
-              value={byVerdict.exploited_unknown_reach ?? 0}
-              label="exploited; reachability not yet analysed"
-              tone={byVerdict.exploited_unknown_reach ? "urgent" : "muted"}
-            />
-          </Panel>
-          <Panel title="Open total">
-            <Metric
-              value={findings.data?.total ?? rows.length}
-              label="after deduplication"
-              note={
-                dedup.state === "data"
-                  ? `dedup active`
-                  : dedup.state === "error"
-                    ? "dedup stats unavailable"
-                    : undefined
-              }
-            />
-          </Panel>
-        </div>
-      )}
-
-      <Panel
-        title="Open findings"
-        subtitle="Ordered by what the platform measured, not by severity alone"
-        right={<Mono>{findings.source}</Mono>}
-      >
-        <Resolve
-          result={findings}
-          what="the finding queue"
-          empty={{
-            headline: "No findings yet.",
-            because:
-              "Nothing has been ingested for this tenant. Upload scanner output in “Bring findings in” and this queue fills immediately.",
-          }}
-        >
-          {(data) => {
-            const list = data.findings ?? data.items ?? [];
-            return (
-              <div className="-mx-4 overflow-x-auto">
-                <table className="w-full min-w-[860px] border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-white/8 text-[10px] uppercase tracking-wider text-slate-600">
-                      <th className="px-4 py-2 font-medium">Verdict</th>
-                      <th className="px-4 py-2 font-medium">Finding</th>
-                      <th className="px-4 py-2 font-medium">CVE</th>
-                      <th className="px-4 py-2 font-medium">Evidence</th>
-                      <th className="px-4 py-2 font-medium">Component</th>
-                      <th className="px-4 py-2 font-medium">Severity</th>
-                      <th className="px-4 py-2 font-medium">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {list.slice(0, 100).map((f, i) => (
-                      <tr
-                        key={f.id ?? f.finding_id ?? i}
-                        className="border-b border-white/[0.04] transition hover:bg-white/[0.02]"
-                      >
-                        <td className="px-4 py-2.5">
-                          <Verdict verdict={f.exploitability} confidence={f.exploitability_confidence} />
-                        </td>
-                        <td className="max-w-sm truncate px-4 py-2.5 text-[13px] text-slate-200">
-                          {f.title || "—"}
-                        </td>
-                        <td className="px-4 py-2.5"><Mono>{f.cve_id || "—"}</Mono></td>
-                        {/*
-                          WHY the verdict says what it says. "Exploited" resting
-                          on the CISA catalogue is a different claim from one
-                          resting on an EPSS probability, and the person
-                          deciding what to fix tonight has to see which.
-
-                          null is rendered as "not checked", NOT as 0 or as a
-                          blank cell. The store keeps those distinct on purpose
-                          — a finding nobody enriched must not read as one that
-                          was checked and came back clean.
-                        */}
-                        <td className="px-4 py-2.5">
-                          <Evidence epss={f.epss_score} kev={f.kev_listed} />
-                        </td>
-                        <td className="px-4 py-2.5"><Mono>{f.package_name || f.asset_id || "—"}</Mono></td>
-                        <td className="px-4 py-2.5"><Severity level={f.severity} /></td>
-                        <td className="px-4 py-2.5 text-[12px] text-slate-400">{f.status ?? "open"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {list.length > 100 && (
-                  <p className="px-4 pt-3 text-[11px] text-slate-600">
-                    Showing the first 100 of {list.length}.
-                  </p>
-                )}
-              </div>
-            );
-          }}
-        </Resolve>
-      </Panel>
-    </div>
-  );
+        </>;
+      }}
+    </Resolve>
+  </div>;
 }

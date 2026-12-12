@@ -456,14 +456,10 @@ class BehavioralAnalyticsEngine:
         open_anomalies = row["open_anomalies"] or 0
         last_anomaly_at = row["last_anomaly_at"]
 
-        ml = _get_anomaly_ml()
+        ml = _get_anomaly_ml() if total_anomalies else None
         ml_baseline_source = "not_fitted"
         count_score = min(total_anomalies * 10, 100)
         risk_score = count_score
-        if total_anomalies == 0:
-            # Nothing observed is zero risk. An unfitted or synthetically
-            # bootstrapped model scored a clean user at ~54/100.
-            ml = None
         if ml is not None:
             try:
                 # Map behavioral anomaly counts into scan-finding format for ML

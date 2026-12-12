@@ -30,12 +30,12 @@ export function Panel({
 }) {
   return (
     <section className="rounded-lg border border-white/8 bg-[#0d1117] shadow-[0_1px_0_rgba(255,255,255,0.04)_inset]">
-      <header className="flex items-baseline justify-between gap-4 border-b border-white/8 px-4 py-3">
+      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/8 px-4 py-3">
         <div className="min-w-0">
-          <h2 className="truncate text-[13px] font-medium tracking-wide text-slate-200">{title}</h2>
-          {subtitle && <p className="mt-0.5 truncate text-[11px] text-slate-500">{subtitle}</p>}
+          <h2 className="text-sm font-semibold text-slate-200">{title}</h2>
+          {subtitle && <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>}
         </div>
-        {right && <div className="shrink-0 text-[11px] text-slate-500">{right}</div>}
+        {right && <div className="min-w-0 max-w-full text-xs break-all text-slate-400">{right}</div>}
       </header>
       <div className="p-4">{children}</div>
     </section>
@@ -192,7 +192,7 @@ export function Verdict({ verdict, confidence }: { verdict?: string; confidence?
     // asserting something it never measured.
     return <span className="text-[11px] text-slate-600">not assessed</span>;
   }
-  const style = VERDICTS[verdict] ?? VERDICTS.defer;
+  const style = VERDICTS[verdict] ?? {label: verdict.replace(/_/g, " "), className: VERDICTS.defer.className};
   return (
     <span className="inline-flex items-center gap-2">
       <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${style.className}`}>

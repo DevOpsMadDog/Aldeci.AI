@@ -87,7 +87,25 @@ test.describe("Console golden path", () => {
     await expect(page.getByRole("heading", { name: "Work the queue" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(MARKER).first()).toBeVisible({ timeout: 60_000 });
 
-    for (const flow of ["ingest", "decide", "prove", "coverage", "operate"]) {
+    const snapshotCall = page.waitForResponse(
+      (r) => r.url().includes("/api/v1/findings/console/open?limit=0") && r.status() === 200,
+    );
+    await page.goto("/console/overview");
+    const snapshot = await (await snapshotCall).json();
+    expect(snapshot.total).toBeGreaterThan(0);
+    expect(snapshot.findings).toEqual([]);
+    await expect(page.getByRole("heading", { name: "Security overview" })).toBeVisible();
+    await expect(page.locator(".al-stats strong").first()).toHaveText(snapshot.total.toLocaleString("en-US"));
+    await page.locator(".al-asset-list button").first().click();
+    await expect(page.getByRole("heading", { name: "Work the queue" })).toBeVisible();
+    await expect(page.getByText("Clear filters")).toBeVisible();
+    await page.getByText("Clear filters").click();
+    await page.getByLabel("Search findings").fill(MARKER);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("1 record", { exact: true })).toBeVisible();
+    await expect(page.locator("summary").filter({hasText: MARKER})).toBeVisible();
+
+    for (const flow of ["ingest", "decide", "prove", "declare", "comply", "connect", "coverage", "operate"]) {
       await page.goto(`/console/${flow}`);
       await page.waitForLoadState("networkidle", { timeout: 45_000 }).catch(() => {});
       await expect(page.locator("main")).not.toBeEmpty();

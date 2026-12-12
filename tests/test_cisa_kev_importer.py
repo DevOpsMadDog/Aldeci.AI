@@ -15,10 +15,7 @@ Tests:
 
 from __future__ import annotations
 
-import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Dict
 from unittest.mock import patch
@@ -37,7 +34,6 @@ for p in [suite_feeds_path, suite_core_path, suite_api_path]:
         sys.path.insert(0, p)
 
 from feeds.cisa_kev.importer import CisaKevImporter  # noqa: E402
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -107,6 +103,7 @@ def importer_with_fixture(tmp_db):
 # Test 1: parse sample fixture JSON correctly
 # ---------------------------------------------------------------------------
 
+
 def test_parse_sample_fixture():
     entries = CisaKevImporter._parse(SAMPLE_PAYLOAD)
     assert len(entries) == 3
@@ -122,15 +119,25 @@ def test_parse_sample_fixture():
 
     # All required fields present
     for e in entries:
-        for field in ("cve_id", "vendor_project", "product", "vulnerability_name",
-                      "date_added", "short_description", "required_action",
-                      "due_date", "known_ransomware_use", "notes"):
+        for field in (
+            "cve_id",
+            "vendor_project",
+            "product",
+            "vulnerability_name",
+            "date_added",
+            "short_description",
+            "required_action",
+            "due_date",
+            "known_ransomware_use",
+            "notes",
+        ):
             assert field in e, f"Missing field {field!r} in entry {e['cve_id']}"
 
 
 # ---------------------------------------------------------------------------
 # Test 2: upsert dedupes by cveID (idempotent mode)
 # ---------------------------------------------------------------------------
+
 
 def test_upsert_dedupes_idempotent(importer_with_fixture):
     # First run — imports 3 new entries
@@ -151,6 +158,7 @@ def test_upsert_dedupes_idempotent(importer_with_fixture):
 # ---------------------------------------------------------------------------
 # Test 3: list endpoint returns paginated entries
 # ---------------------------------------------------------------------------
+
 
 def test_list_paginated(importer_with_fixture):
     importer_with_fixture.run(idempotent=True)
@@ -178,7 +186,8 @@ def test_list_paginated(importer_with_fixture):
 # Test 4: 501 stub is gone — import-kev endpoint returns real result
 # ---------------------------------------------------------------------------
 
-def test_import_kev_endpoint_no_longer_501(tmp_db):
+
+def test_import_kev_endpoint_no_longer_501(tmp_db, auth_headers):
     """The POST /api/v1/vuln-correlation/import-kev endpoint must not raise 501."""
     from fastapi.testclient import TestClient
 
@@ -189,14 +198,12 @@ def test_import_kev_endpoint_no_longer_501(tmp_db):
     ):
         from apps.api.vulnerability_correlation_router import router
         from fastapi import FastAPI
+
         app = FastAPI()
         app.include_router(router)
         client = TestClient(app)
-        # Router enforces api_key_auth (fail-closed, 2026-06-03) — authenticate.
-        # Read the token live (CI/conftest canonical) per the token-pollution fix.
-        _auth = {"X-API-Key": os.environ.get("FIXOPS_API_TOKEN", "ci-test-token")}
-        # Must NOT return 501
-        resp = client.post("/api/v1/vuln-correlation/import-kev", headers=_auth)
+        # The environment may contain a list. Send one accepted credential.
+        resp = client.post("/api/v1/vuln-correlation/import-kev", headers=auth_headers)
         assert resp.status_code != 501, f"Endpoint still returning 501: {resp.json()}"
         assert resp.status_code == 200
         body = resp.json()
@@ -219,6 +226,7 @@ def _make_mock_importer(tmp_db: str):
 # Test 5: filter by knownRansomwareCampaignUse=true
 # ---------------------------------------------------------------------------
 
+
 def test_filter_ransomware_only(importer_with_fixture):
     importer_with_fixture.run(idempotent=True)
 
@@ -235,21 +243,24 @@ def test_filter_ransomware_only(importer_with_fixture):
 # Helpers for kev/status endpoint tests
 # ---------------------------------------------------------------------------
 
+
 def _make_kev_status_client(tmp_db: str, preload: bool = False):
     """Return a TestClient wired to GET /api/v1/feeds/kev/status.
 
     When preload=True, seeds 3 entries (2 ransomware-marked, 1 Unknown)
     directly into the DB so the endpoint sees real rows.
     """
+    import sqlite3
+    from unittest.mock import MagicMock
+
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from unittest.mock import MagicMock, patch
-    import sqlite3
 
     # Ensure kev_entries table exists with the right schema
     Path(tmp_db).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(tmp_db)
-    conn.execute("""
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS kev_entries (
             cve_id TEXT PRIMARY KEY,
             vendor_project TEXT,
@@ -262,24 +273,61 @@ def _make_kev_status_client(tmp_db: str, preload: bool = False):
             known_ransomware_campaign_use TEXT,
             updated_at TEXT
         )
-    """)
-    conn.execute("""
+    """
+    )
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS feed_metadata (
             feed_name TEXT PRIMARY KEY,
             last_refresh TEXT,
             records_count INTEGER,
             status TEXT
         )
-    """)
+    """
+    )
     conn.commit()
 
     if preload:
         from datetime import datetime, timezone
+
         now = datetime.now(timezone.utc).isoformat()
         rows = [
-            ("CVE-2021-44228", "Apache", "Log4j2", "RCE", "2021-12-10", "desc", "patch", "2021-12-24", "Known", now),
-            ("CVE-2022-30190", "Microsoft", "Windows", "MSDT RCE", "2022-06-14", "desc", "patch", "2022-06-24", "Unknown", now),
-            ("CVE-2023-23397", "Microsoft", "Outlook", "EoP", "2023-03-14", "desc", "patch", "2023-04-04", "Known", now),
+            (
+                "CVE-2021-44228",
+                "Apache",
+                "Log4j2",
+                "RCE",
+                "2021-12-10",
+                "desc",
+                "patch",
+                "2021-12-24",
+                "Known",
+                now,
+            ),
+            (
+                "CVE-2022-30190",
+                "Microsoft",
+                "Windows",
+                "MSDT RCE",
+                "2022-06-14",
+                "desc",
+                "patch",
+                "2022-06-24",
+                "Unknown",
+                now,
+            ),
+            (
+                "CVE-2023-23397",
+                "Microsoft",
+                "Outlook",
+                "EoP",
+                "2023-03-14",
+                "desc",
+                "patch",
+                "2023-04-04",
+                "Known",
+                now,
+            ),
         ]
         conn.executemany(
             "INSERT OR REPLACE INTO kev_entries VALUES (?,?,?,?,?,?,?,?,?,?)", rows
@@ -312,6 +360,7 @@ def _make_kev_status_client(tmp_db: str, preload: bool = False):
     # because this test file prepends it above).  We use importlib so we can target the
     # exact file regardless of any shadowing in suite-core/api/.
     import importlib.util as _ilu
+
     _spec = _ilu.spec_from_file_location(
         "feeds_router_suite_feeds",
         str(Path(suite_feeds_path) / "api" / "feeds_router.py"),
@@ -319,6 +368,7 @@ def _make_kev_status_client(tmp_db: str, preload: bool = False):
     fr_mod = _ilu.module_from_spec(_spec)
     # Pre-populate sys.modules dependencies the router needs
     import sys as _sys
+
     _sys.modules.setdefault("feeds_router_suite_feeds", fr_mod)
     _spec.loader.exec_module(fr_mod)
 
@@ -335,6 +385,7 @@ def _make_kev_status_client(tmp_db: str, preload: bool = False):
 # Test 6: empty DB → status = "empty"
 # ---------------------------------------------------------------------------
 
+
 def test_kev_status_empty_db(tmp_path):
     tmp_db = str(tmp_path / "kev_empty.db")
     client = _make_kev_status_client(tmp_db, preload=False)
@@ -349,6 +400,7 @@ def test_kev_status_empty_db(tmp_path):
 # ---------------------------------------------------------------------------
 # Test 7: populated DB → status = "active", correct entry count
 # ---------------------------------------------------------------------------
+
 
 def test_kev_status_active(tmp_path):
     tmp_db = str(tmp_path / "kev_active.db")
@@ -365,6 +417,7 @@ def test_kev_status_active(tmp_path):
 # Test 8: ransomware counts — 2 "Known", 1 "Unknown" → pct = 66.67
 # ---------------------------------------------------------------------------
 
+
 def test_kev_status_ransomware_counts(tmp_path):
     tmp_db = str(tmp_path / "kev_ransomware.db")
     client = _make_kev_status_client(tmp_db, preload=True)
@@ -379,14 +432,22 @@ def test_kev_status_ransomware_counts(tmp_path):
 # Test 9: all required fields present in response
 # ---------------------------------------------------------------------------
 
+
 def test_kev_status_required_fields(tmp_path):
     tmp_db = str(tmp_path / "kev_fields.db")
     client = _make_kev_status_client(tmp_db, preload=False)
     resp = client.get("/api/v1/feeds/kev/status")
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    required = {"feed", "status", "total_entries", "last_poll",
-                "ransomware_entries", "ransomware_pct", "source_url"}
+    required = {
+        "feed",
+        "status",
+        "total_entries",
+        "last_poll",
+        "ransomware_entries",
+        "ransomware_pct",
+        "source_url",
+    }
     missing = required - set(body.keys())
     assert not missing, f"Missing fields: {missing}"
 
@@ -394,6 +455,7 @@ def test_kev_status_required_fields(tmp_path):
 # ---------------------------------------------------------------------------
 # Test 10: source_url is the canonical CISA feed URL
 # ---------------------------------------------------------------------------
+
 
 def test_kev_status_source_url(tmp_path):
     tmp_db = str(tmp_path / "kev_url.db")

@@ -35,6 +35,7 @@ export function ProveScreen() {
     state: "loading", data: null, error: null, source: "/api/v1/evidence-chain/",
   });
   const [busy, setBusy] = useState(false);
+  const [generationError,setGenerationError] = useState<string | null>(null);
   const [verified, setVerified] = useState<Record<string, string>>({});
 
   const reload = () => {
@@ -53,8 +54,13 @@ export function ProveScreen() {
 
   async function generate() {
     setBusy(true);
-    await apiPost("/api/v1/evidence/bundles/generate", { frameworks: ["SOC2"] });
+    setGenerationError(null);
+    const created = await apiPost("/api/v1/evidence/bundles/generate", { frameworks: ["SOC2"] });
     setBusy(false);
+    if (created.state === "error" || created.state === "unconfigured") {
+      setGenerationError(created.error || "The server could not generate this bundle.");
+      return;
+    }
     reload();
   }
 
@@ -102,7 +108,7 @@ export function ProveScreen() {
             Public key →
           </a>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-            An auditor verifies with <Mono>scripts/verify_evidence_bundle.py</Mono> — no network, no FixOps.
+            Verify offline using <Mono>scripts/verify_evidence_bundle.py</Mono>.
           </p>
         </Panel>
       </div>
@@ -120,6 +126,7 @@ export function ProveScreen() {
           </button>
         }
       >
+        {generationError && <p role="alert" className="text-sm text-rose-300">{generationError}</p>}
         <Resolve
           result={bundles}
           what="evidence bundles"

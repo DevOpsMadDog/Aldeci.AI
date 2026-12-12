@@ -281,12 +281,11 @@ def _decode_jwt(token: str) -> dict:
             raise HTTPException(
                 status_code=401, detail="Invalid token: missing sub claim"
             )
-        if not claims.get("iss") and os.getenv("FIXOPS_JWT_ISSUER"):
-            expected_iss = os.getenv("FIXOPS_JWT_ISSUER", "")
-            if expected_iss and claims.get("iss") != expected_iss:
-                raise HTTPException(
-                    status_code=401, detail="Invalid token: issuer mismatch"
-                )
+        expected_iss = os.getenv("FIXOPS_JWT_ISSUER", "")
+        if expected_iss and claims.get("iss") != expected_iss:
+            raise HTTPException(
+                status_code=401, detail="Invalid token: issuer mismatch"
+            )
         return claims
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status_code=401, detail="Token expired") from exc
@@ -628,15 +627,12 @@ async def verify_api_key(
         _check_rl = getattr(_app_mod, "_check_auth_rate_limit", None)
         _record_fail = getattr(_app_mod, "_record_auth_failure", None)
         _clear_fail = getattr(_app_mod, "_clear_auth_failures", None)
-        _decode = getattr(_app_mod, "decode_access_token", None)
         _sec_audit = getattr(_app_mod, "_security_audit", None)
     else:
-        _check_rl = _record_fail = _clear_fail = _decode = _sec_audit = None
-    # Without apps.api.app loaded (a router mounted on its own app, a worker,
-    # a test) there was no decoder, so every JWT was refused on this path while
-    # api_key_auth accepted it. Verify with this module's own decoder instead.
-    if _decode is None:
-        _decode = _decode_jwt
+        _check_rl = _record_fail = _clear_fail = _sec_audit = None
+    # Use the same issuer, subject and signing configuration on both paths,
+    # independent of import order and of the ASGI app hosting this router.
+    _decode = _decode_jwt
 
     client_ip = request.client.host if request.client else "unknown"
 
@@ -650,10 +646,6 @@ async def verify_api_key(
             detail="Too many failed authentication attempts. Try again later.",
         )
 
-    # Accept token via ?api_key= query param (browser fallback)
-    if not api_key:
-        api_key = request.query_params.get("api_key")
-
     auth_header = request.headers.get("Authorization", "")
 
     # An API key (static or managed) sent as `Authorization: Bearer <key>`
@@ -662,8 +654,10 @@ async def verify_api_key(
     # every credential type, not just fixops_ managed keys.
     if not api_key and auth_header.lower().startswith("bearer "):
         _b = auth_header[7:].strip()
-        if _b and not _looks_like_jwt(_b):
+        if _b:
             api_key = _b
+    if not api_key:
+        api_key = request.query_params.get("api_key")
 
     auth_strategy = _get_auth_strategy()
     expected_tokens: tuple[str, ...] = _load_api_tokens()
@@ -706,27 +700,6 @@ async def verify_api_key(
                 if _clear_fail:
                     _clear_fail(client_ip)
                 return
-        # Path 1c: a managed key presented as `Authorization: Bearer <key>`.
-        #
-        # This file's own note a few lines up says it: two implementations of
-        # one rule, and the fix has to land in both. Accepting a fixops_ key
-        # via Bearer was added to api_key_auth and NOT here, so the key worked
-        # on /api/v1/findings and returned 401 on /api/v1/playbooks and
-        # /api/v1/compliance/templates — the same credential, the same header,
-        # a different answer depending on which of the two auth paths the
-        # router happened to be mounted with.
-        #
-        # Gated on the fixops_ prefix and checked before the JWT branch, so it
-        # cannot shadow JWT handling: the two token shapes are unambiguous.
-        if auth_header.lower().startswith("bearer "):
-            _bearer = auth_header[7:].strip()
-            if _bearer.startswith("fixops_"):
-                _managed = _validate_managed_key(_bearer)
-                if _managed is not None:
-                    _bind_managed_key(request, _managed)
-                    if _clear_fail:
-                        _clear_fail(client_ip)
-                    return
 
         # Path 2: JWT Bearer (dual auth). A JWT that arrived in X-API-Key is
         # verified the same way (see _looks_like_jwt) -- same rule as
@@ -734,8 +707,8 @@ async def verify_api_key(
         # The explicit X-API-Key JWT wins over an Authorization header, which a
         # gateway may have injected.
         _jwt_in_key = _looks_like_jwt(api_key)
-        if (auth_header.lower().startswith("bearer ") or _jwt_in_key) and _decode:
-            jwt_token = api_key if _jwt_in_key else auth_header[7:].strip()
+        if _jwt_in_key:
+            jwt_token = api_key
             try:
                 claims = _decode(jwt_token)
                 request.state.user_role = claims.get("role", "viewer")
@@ -745,6 +718,8 @@ async def verify_api_key(
                 # resolved to "default" too.
                 if claims.get("org_id"):
                     request.state.org_id = claims["org_id"]
+                if claims.get("sub"):
+                    request.state.user_id = claims["sub"]
                 if _clear_fail:
                     _clear_fail(client_ip)
                 return
@@ -810,8 +785,6 @@ async def verify_api_key(
         token = api_key
         if token.lower().startswith("bearer "):
             token = token[7:].strip()
-        if _decode is None:
-            raise HTTPException(status_code=401, detail="JWT auth not configured")
         try:
             claims = _decode(token)
         except HTTPException:

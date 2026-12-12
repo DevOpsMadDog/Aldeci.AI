@@ -1,5 +1,6 @@
 import axios from "axios";
 import { API_BASE_URL } from "./api-config";
+import { APP_ROOT } from "./app-root";
 
 type AuthStrategy = "token" | "jwt";
 
@@ -140,6 +141,10 @@ api.interceptors.response.use(
   async (err) => {
     const originalRequest = err.config as typeof err.config & { _retried?: boolean };
     const status = err.response?.status;
+    // A refresh cannot await itself. Failed login stays on the form.
+    if (!originalRequest || /\/auth\/(login|refresh|signup)\/?(?:\?|$)/.test(originalRequest.url ?? "")) {
+      return Promise.reject(err);
+    }
 
     if (status === 401 && !originalRequest._retried && getStoredAuthStrategy() === "jwt") {
       originalRequest._retried = true;
@@ -171,7 +176,7 @@ api.interceptors.response.use(
         clearJwtTokens();
         setStoredAuthToken(null);
         const next = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.assign(`/login?next=${next}`);
+        window.location.assign(new URL(`?next=${next}`, APP_ROOT).href);
         return Promise.reject(err);
       }
     }
@@ -181,7 +186,9 @@ api.interceptors.response.use(
       // In dev, isDevBypassActive() in auth.tsx prevents real 401s from
       // occurring so this path is not reached during local development.
       const next = encodeURIComponent(window.location.pathname + window.location.search);
-      window.location.assign(`/login?next=${next}`);
+      clearJwtTokens();
+      setStoredAuthToken(null);
+      window.location.assign(new URL(`?next=${next}`, APP_ROOT).href);
     }
 
     return Promise.reject(err);

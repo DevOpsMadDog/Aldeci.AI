@@ -59,16 +59,16 @@ export function SignIn() {
     "w-full rounded-md border border-white/10 bg-[#0d1117] px-3 py-2 text-[13px] text-slate-200 placeholder:text-slate-600 focus:border-cyan-400/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/30";
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#08090c] px-6 text-slate-200 antialiased">
-      <div className="w-full max-w-sm">
-        <div className="mb-8 flex items-center gap-2 text-[14px] font-medium tracking-tight text-slate-100">
-          <Terminal className="h-4 w-4 text-cyan-300" />
+    <div className="al-console al-signin flex min-h-screen items-center justify-center px-4 antialiased">
+      <div className="al-surface w-full max-w-[440px]">
+        <div className="al-brand mb-8">
+          <Terminal size={22} />
           ALDECI
         </div>
 
-        <h1 className="text-[19px] font-medium tracking-tight text-slate-100">Sign in</h1>
-        <p className="mt-1 text-[13px] leading-relaxed text-slate-500">
-          Your organisation's findings, decisions and evidence. Access is checked by the API on every request.
+        <h1 className="text-[26px] font-semibold tracking-tight text-slate-100">Sign in</h1>
+        <p className="mt-1 text-sm leading-relaxed text-slate-500">
+          Access your organisation’s security workspace.
         </p>
 
         <div className="mt-6 grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-white/[0.02] p-1 text-[12px]">
@@ -81,6 +81,7 @@ export function SignIn() {
             <button
               key={id}
               type="button"
+              aria-pressed={mode === id}
               onClick={() => {
                 setMode(id);
                 setError(null);
@@ -134,7 +135,7 @@ export function SignIn() {
                 className={`${field} font-mono`}
               />
               <span className="mt-1 block text-[11px] text-slate-600">
-                Issued by an administrator under Run the platform → API keys. Your role comes from the key.
+                Use a key issued by your organisation’s administrator.
               </span>
             </label>
           )}

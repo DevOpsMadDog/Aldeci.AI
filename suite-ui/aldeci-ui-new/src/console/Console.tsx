@@ -1,9 +1,8 @@
 import { APP_BASENAME } from "@/lib/app-root";
 /**
- * The console shell: eight flows, a command palette, and a persona lens.
+ * The console shell: nine flows and an overview, a command palette, and a persona lens.
  *
- * Gated by SignIn unless a credential is already present (stored session or
- * VITE_API_KEY for single-operator installs). The API enforces authorization on
+ * Gated by SignIn unless a stored session is present. The API enforces authorization on
  * every request; the gate exists because a production bundle carries no key.
  *
  * Navigation is by JOB, not by subsystem. The previous surface had ~300 pages
@@ -17,19 +16,22 @@ import { APP_BASENAME } from "@/lib/app-root";
  */
 
 import { Command } from "cmdk";
-import { Boxes, ChevronRight, LogOut, Search, Terminal } from "lucide-react";
+import { Boxes, LogOut, Search, Terminal, LayoutDashboard, Inbox, FileInput, Scale, Landmark, Settings2, Plug, Activity, ListChecks, ShieldCheck, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 
 import { useAuth } from "@/lib/auth";
 
 import { API_BASE } from "./api";
+import { OverviewScreen } from "./screens/Overview";
+import { configuredAssets, Scope, type Filters } from "./portfolio";
+import "./console.css";
 import { SignIn } from "./SignIn";
 import { FLOWS, PERSONAS, flowsFor, type Flow, type Persona } from "./flows";
 
-/** Read the flow out of /console/<id>, falling back to the queue. */
+/** Read the flow out of /console/<id>, falling back to the overview. */
 function flowIdFromUrl(): string {
   const last = window.location.pathname.split("/").filter(Boolean).pop();
-  return last && FLOWS.some((f) => f.id === last) ? last : "triage";
+  return last && FLOWS.some((f) => f.id === last) ? last : "overview";
 }
 import { ConnectScreen } from "./screens/Connect";
 import { CoverageScreen } from "./screens/Coverage";
@@ -42,6 +44,7 @@ import { ProveScreen } from "./screens/Prove";
 import { TriageScreen } from "./screens/Triage";
 
 const SCREENS: Record<string, () => ReactElement> = {
+  overview: OverviewScreen,
   ingest: IngestScreen,
   triage: TriageScreen,
   decide: DecideScreen,
@@ -64,6 +67,16 @@ function ConsoleShell() {
   const [persona, setPersona] = useState<Persona | "all">("all");
   const [paletteOpen, setPaletteOpen] = useState(false);
 
+  const [portfolio, setPortfolio] = useState(configuredAssets.length > 0);
+  const [filters,setFilters] = useState<Filters>({});
+  const go = (id: string) => {
+    setFilters({});
+    setFlowId(id);
+  };
+  const drill = (next: Filters) => {
+    setFilters(next);
+    setFlowId("triage");
+  };
   const visible = useMemo(() => flowsFor(persona), [persona]);
 
   // ⌘K / Ctrl-K. The palette is the primary navigation for anyone who works
@@ -75,17 +88,19 @@ function ConsoleShell() {
         setPaletteOpen((open) => !open);
         return;
       }
+      if (e.key === "Escape") setPaletteOpen(false);
+      if (paletteOpen) return;
       // Digit hotkeys jump straight to a flow, but not while typing.
       const target = e.target as HTMLElement | null;
-      const typing = target && ["INPUT", "TEXTAREA"].includes(target.tagName);
+      const typing = target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
       if (!typing && !e.metaKey && !e.ctrlKey) {
-        const flow = FLOWS.find((f) => f.hotkey === e.key);
-        if (flow) setFlowId(flow.id);
+        const flow = visible.find((f) => f.hotkey === e.key);
+        if (flow) go(flow.id);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [visible, paletteOpen]);
 
   // A persona lens must never strand you on a flow it just hid.
   useEffect(() => {
@@ -113,7 +128,7 @@ function ConsoleShell() {
   }, [flowId]);
 
   useEffect(() => {
-    const onPop = () => setFlowId(flowIdFromUrl());
+    const onPop = () => go(flowIdFromUrl());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -122,32 +137,34 @@ function ConsoleShell() {
   const Screen = SCREENS[flowId];
 
   return (
-    <div className="min-h-screen bg-[#08090c] text-slate-200 antialiased">
+    <Scope.Provider value={{portfolio, setPortfolio: v=>{setPortfolio(v);setFilters({});}, filters, go, drill, available:visible.map(f=>f.id)}}>
+    <div className="al-console min-h-screen text-slate-200 antialiased">
       <TopBar onSearch={() => setPaletteOpen(true)} persona={persona} setPersona={setPersona} />
 
-      <div className="mx-auto flex max-w-[1600px] gap-6 px-6 py-6">
-        <Sidebar flows={visible} activeId={flowId} onSelect={setFlowId} />
+      <div className="al-workspace">
+        <Sidebar flows={visible} activeId={flowId} onSelect={go} />
 
         <main className="min-w-0 flex-1">
-          {active && (
-            <header className="mb-5">
+          {active && flowId !== "overview" && (
+            <header className="al-heading mb-5">
               <h1 className="text-[19px] font-medium tracking-tight text-slate-100">{active.label}</h1>
               <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-slate-500">{active.purpose}</p>
             </header>
           )}
-          {Screen ? <Screen /> : null}
+          {Screen ? <Screen key={flowId + String(portfolio) + JSON.stringify(filters)} /> : null}
         </main>
       </div>
 
-      <Palette
+      <Palette flows={visible}
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onSelect={(id) => {
-          setFlowId(id);
+          go(id);
           setPaletteOpen(false);
         }}
       />
     </div>
+    </Scope.Provider>
   );
 }
 
@@ -162,26 +179,26 @@ function TopBar({
 }) {
   return (
     <header className="sticky top-0 z-40 border-b border-white/8 bg-[#08090c]/90 backdrop-blur">
-      <div className="mx-auto flex max-w-[1600px] items-center gap-4 px-6 py-3">
-        <div className="flex items-center gap-2 text-[13px] font-medium tracking-tight text-slate-100">
-          <Terminal className="h-4 w-4 text-cyan-300" />
+      <div className="al-bar">
+        <div className="al-brand">
+          <Terminal size={22} className="text-cyan-300" />
           ALDECI
         </div>
 
         <button
-          onClick={onSearch}
+          aria-label="Search workflows" onClick={onSearch}
           className="group flex flex-1 items-center gap-2 rounded-md border border-white/8 bg-white/[0.02] px-3 py-1.5 text-left text-[12px] text-slate-500 transition hover:border-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/40"
         >
           <Search className="h-3.5 w-3.5" />
-          <span className="flex-1">Go to a flow, a finding, a rule…</span>
+          <span className="flex-1">Search workflows</span>
           <kbd className="rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
             ⌘K
           </kbd>
         </button>
 
-        <label className="flex items-center gap-2 text-[11px] text-slate-500">
+        <label className="al-persona">
           <span className="uppercase tracking-wider">Viewing as</span>
-          <select
+          <select aria-label="Viewing as"
             value={persona}
             onChange={(e) => setPersona(e.target.value as Persona | "all")}
             className="rounded border border-white/10 bg-[#0d1117] px-2 py-1 text-[12px] text-slate-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/40"
@@ -199,13 +216,13 @@ function TopBar({
             which deployment they are looking at. */}
         <span
           className="hidden max-w-[220px] truncate font-mono text-[10px] text-slate-600 lg:inline"
-          title={API_BASE}
+          title="API host"
         >
           {(() => {
             try {
               return new URL(API_BASE).host;
             } catch {
-              return API_BASE;
+              return "API";
             }
           })()}
         </span>
@@ -229,7 +246,7 @@ function Identity() {
       </span>
       <button
         onClick={logout}
-        title="Sign out"
+        title="Sign out" aria-label="Sign out"
         className="rounded p-1 text-slate-500 transition hover:bg-white/[0.04] hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/40"
       >
         <LogOut className="h-3.5 w-3.5" />
@@ -247,48 +264,38 @@ function Sidebar({
   activeId: string;
   onSelect: (id: string) => void;
 }) {
-  return (
-    <nav className="hidden w-56 shrink-0 md:block">
-      <ul className="space-y-0.5">
-        {flows.map((flow) => {
-          const isActive = flow.id === activeId;
-          return (
-            <li key={flow.id}>
-              <button
-                onClick={() => onSelect(flow.id)}
-                className={`group flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] transition focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/40 ${
-                  isActive
-                    ? "bg-cyan-400/10 text-cyan-100"
-                    : "text-slate-400 hover:bg-white/[0.03] hover:text-slate-200"
-                }`}
-              >
-                <ChevronRight
-                  className={`h-3.5 w-3.5 shrink-0 transition ${
-                    isActive ? "text-cyan-300" : "text-slate-700 group-hover:text-slate-500"
-                  }`}
-                />
-                <span className="min-w-0 flex-1 truncate">{flow.label}</span>
-                <kbd className="rounded border border-white/8 px-1 font-mono text-[10px] text-slate-600">
-                  {flow.hotkey}
-                </kbd>
-              </button>
-            </li>
-          );
+  const icons: Record<string,LucideIcon> = {overview:LayoutDashboard, ingest:FileInput, triage:Inbox, decide:Scale, prove:Landmark, declare:Settings2, comply:ListChecks, connect:Plug, operate:Activity, coverage:ShieldCheck};
+  return <nav className="al-nav" aria-label="Workflows">
+    <select aria-label="Choose workflow" className="al-control" value={activeId} onChange={e=>onSelect(e.target.value)}>
+      {flows.map(f=><option key={f.id} value={f.id}>{f.label}</option>)}
+    </select>
+    {[
+      {name:"Workspace", ids:["overview","triage","decide","ingest"]},
+      {name:"Governance", ids:["comply","prove","declare"]},
+      {name:"Platform", ids:["connect","operate","coverage"]},
+    ].map(group=>{
+      const links = group.ids.map(id=>flows.find(f=>f.id===id)).filter((f): f is Flow=>Boolean(f));
+      if(!links.length) return null;
+      return <div key={group.name}>
+        <div className="al-nav-heading">{group.name}</div>
+        {links.map(f=>{
+          const Icon = icons[f.id] ?? Boxes;
+          return <button key={f.id} aria-current={f.id===activeId?"page":undefined} onClick={()=>onSelect(f.id)}>
+            <Icon size={17}/><span>{f.label}</span><kbd>{f.hotkey}</kbd>
+          </button>;
         })}
-      </ul>
-
-      <p className="mt-4 px-2.5 text-[11px] leading-relaxed text-slate-600">
-        {FLOWS.length} flows, chosen by what you came here to do. Press a number to jump.
-      </p>
-    </nav>
-  );
+      </div>;
+    })}
+  </nav>;
 }
 
 function Palette({
+  flows,
   open,
   onOpenChange,
   onSelect,
 }: {
+  flows: Flow[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (id: string) => void;
@@ -317,7 +324,7 @@ function Palette({
             heading="Flows"
             className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-slate-600"
           >
-            {FLOWS.map((flow) => (
+            {flows.map((flow) => (
               <Command.Item
                 key={flow.id}
                 value={`${flow.label} ${flow.purpose} ${flow.id}`}

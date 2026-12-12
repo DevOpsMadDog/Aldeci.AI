@@ -1,43 +1,14 @@
-import axios from "axios";
-import { API_BASE_URL } from "@/lib/api-config";
+import api from "./api";
 
-// HTTP status codes we treat as "endpoint not yet available" — apiClient
-// returns an empty object instead of throwing so consumers degrade gracefully
-// to EmptyState renders without polluting the browser console with stack
-// traces (the walkthrough harness counts every console.error as a tab crash).
-const SOFT_FAIL_STATUSES = new Set([401, 403, 404, 422, 500, 501, 502, 503, 504]);
-
-const _api = axios.create({
-  baseURL:API_BASE_URL,
-  headers: {
-    "X-API-Key": import.meta.env.VITE_API_KEY || "",
-    "Content-Type": "application/json",
-  },
-  // Treat soft-fail statuses as resolved so axios does not log to
-  // console.error before the caller can handle them.
-  validateStatus: (status) => status < 400 || SOFT_FAIL_STATUSES.has(status),
-});
-
-/**
- * Simple fetch wrapper using axios instance.
- * Returns the response data directly. On soft-fail statuses
- * (401/403/404/422/500/501/502/503/504) returns an empty object so
- * list-rendering callers collapse to EmptyState without throwing.
- */
+/** Reuse the logged-in client; callers must distinguish failures from empty lists. */
 export async function apiClient(url: string, opts?: { method?: string; body?: string }): Promise<Record<string, unknown>> {
-  const method = (opts?.method || "GET").toLowerCase() as "get" | "post" | "put" | "delete" | "patch";
-  try {
-    const res = await _api.request({
-      url,
-      method,
-      data: opts?.body ? JSON.parse(opts.body) : undefined,
-    });
-    if (SOFT_FAIL_STATUSES.has(res.status)) return {};
-    return (res.data as Record<string, unknown> | undefined) ?? {};
-  } catch {
-    // Network failure / parse error — degrade silently
-    return {};
-  }
+  if (!url.startsWith("/api/") || url.includes("\\")) throw new Error("Expected an API path");
+  const response = await api.request({
+    url,
+    method: opts?.method || "GET",
+    data: opts?.body ? JSON.parse(opts.body) : undefined,
+  });
+  return response.data;
 }
 
 /**

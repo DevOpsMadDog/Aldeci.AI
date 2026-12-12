@@ -2,9 +2,7 @@ import { resolveApiBase } from "@/lib/app-root";
 /**
  * The console's only door to the API.
  *
- * No login screen. The key comes from configuration, not from a form — this
- * build is for demonstration and single-tenant operation, where an auth wall
- * between the operator and their own console buys nothing and costs a step.
+ * SignIn establishes the session. Resolve its credential per request.
  *
  * Two rules this module exists to enforce:
  *
@@ -185,7 +183,7 @@ export async function apiGet<T = unknown>(path: string): Promise<Result<T>> {
   } catch (err) {
     const message =
       err instanceof TypeError
-        ? `Could not reach the API at ${API_BASE}. Is it running?`
+        ? "Could not reach the API. Check your connection and retry."
         : String(err);
     return { state: "error", data: null, error: message, source: path };
   }
