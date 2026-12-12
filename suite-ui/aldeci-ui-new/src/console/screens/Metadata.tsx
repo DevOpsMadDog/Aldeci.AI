@@ -37,7 +37,8 @@ type Handoff = {
   schema: "aldeci.handoff.v1";
   status: "ready" | "blocked" | "not_evaluated";
   reason: string;
-  policy?: { version: number };
+  policy?: { version: number; proposal_digest: string };
+  approved_snapshot?: string;
   current?: Baseline & { snapshot: string };
   change?: { gaps: number; total: number };
 };
@@ -134,7 +135,10 @@ function HandoffSummary({ data }: { data: Overview }) {
   const { handoff, active, report } = data;
   if (!active) return null;
   if (!report || handoff?.schema !== "aldeci.handoff.v1" || handoff.policy?.version !== active.version ||
-      handoff.current?.snapshot !== report.snapshot) {
+      !/^[0-9a-f]{64}$/.test(active.digest) || handoff.policy.proposal_digest !== active.digest ||
+      handoff.approved_snapshot !== active.snapshot || handoff.current?.snapshot !== report.snapshot ||
+      handoff.current?.total !== report.total || handoff.current?.gaps !== report.gaps ||
+      handoff.current?.complete !== report.complete) {
     return <p role="alert">Handoff decision unavailable. Refresh to check the active policy.</p>;
   }
   const { change, status } = handoff;
@@ -156,6 +160,7 @@ function HandoffSummary({ data }: { data: Overview }) {
             : " Net change since approval: " + (change.gaps > 0 ? "+" : "") + fmt(change.gaps) + " records with gaps.")}
         </p>
         <small>Active policy v{active.version} only. This checks record quality, not whether an asset is secure.</small>
+        <ProposalIdentifiers policy={active} />
       </div>
       <button className="al-control" onClick={() => downloadJson(handoff,
         "aldeci-handoff-v" + active.version + "-" + report.as_of.slice(0, 10))}>
@@ -619,6 +624,21 @@ function Draft({ data, actions, source }: { data: Overview; actions: Actions; so
   );
 }
 
+function ProposalIdentifiers({ policy }: { policy: Policy }) {
+  return (
+    <details className="mq-identifiers">
+      <summary>Proposal digest and data snapshot</summary>
+      <p>For handoff verification, pin the proposal digest from review, not the data snapshot.</p>
+      <dl>
+        <dt>Proposal digest</dt>
+        <dd><code aria-label="Proposal digest">{policy.digest}</code></dd>
+        <dt>Data snapshot at submission</dt>
+        <dd><code aria-label="Data snapshot at submission">{policy.snapshot}</code></dd>
+      </dl>
+    </details>
+  );
+}
+
 function PolicyInfo({ policy }: { policy: Policy }) {
   return (
     <div>
@@ -629,6 +649,7 @@ function PolicyInfo({ policy }: { policy: Policy }) {
       <p>
         Proposed by {policy.author} · <Timestamp value={policy.created_at} />
       </p>
+      <ProposalIdentifiers policy={policy} />
     </div>
   );
 }

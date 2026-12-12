@@ -28,7 +28,10 @@ python3 -I -S deploy/onprem/handoff_gate.py --max-age-seconds 120 \
 ```
 
 The optional pin is the approved **proposal digest**, not a snapshot or
-review event digest. Record the 64 lowercase hexadecimal characters in
+review event digest. In Metadata quality, expand **Proposal digest and data
+snapshot** under the pending proposal. Check it again in Policy history after
+approval. Use **Proposal digest**, not **Data snapshot at submission**.
+Record all 64 lowercase hexadecimal characters in
 site-controlled job configuration during approval, independently of the
 incoming response. Update it through change control after a new approval.
 Omit the entire option to accept whichever approved policy is currently

@@ -30,6 +30,55 @@ Two IDs are not proof of two humans: enforce individual identity, provisioning
 controls and separation of duties through your organization's access process.
 The console's persona selector affects navigation, not authorization.
 
+## First record and handoff check
+
+Use an authenticated, tenant-bound, named inventory writer authorized by
+your site for `read:findings` and `write:findings`. This is a separate
+inventory write, not part of metadata review. On a fresh tenant, submit
+one **currently observed** operations record with
+`POST /api/v1/security-findings/findings` and `Content-Type: application/json`.
+Replace the example values with verified local facts. Both `org_id` and
+`title` are required strings; use the credential's own organization.
+
+```json
+{
+  "org_id": "example-tenant",
+  "title": "Service catalog owner missing",
+  "finding_type": "compliance-gap",
+  "source_tool": "custom",
+  "asset_id": "catalog-service-01",
+  "severity": "informational"
+}
+```
+
+Save the returned `id` and verify the tenant. A new record is open and
+unassigned. The server sets `last_seen` to now; do not backload historical
+data or resubmit to make a record look current. Within a tenant, repeating
+the title, source tool and asset ID can update an unresolved record's
+occurrence count and observation time instead of adding a row. Check
+before retrying. For live assignments, use the site's authoritative workflow.
+
+For a repeatable check, use **only a dedicated fixture in an isolated,
+empty tenant** with a single writer, never a live customer record:
+
+1. Create one fixture as above. Follow **First decision** below with
+   `assigned_to` as the sole required field and a 30-day age limit. After
+   independent approval, `GET /api/v1/findings/console/metadata/handoff`
+   should show `blocked`, `current.total=1`, `complete=0`, `gaps=1` and
+   `current.counts.assigned_to=1`.
+2. Hold exclusive write access throughout. Check
+   `GET /api/v1/security-findings/findings/{id}` for the expected tenant,
+   fixture ID, open status and blank assignment. Only then send
+   `PATCH /api/v1/security-findings/findings/{id}/status` with
+   `{"status":"open","assigned_to":"catalog-team"}`. The status field is
+   mandatory. There is no conditional update: a prior GET cannot prevent
+   overwriting a concurrent change. Stop on any discrepancy or if another
+   writer could act. Never reopen or close a record to change the counts.
+3. Repeat both GETs. Verify the same open record now has the intended
+   assignment and unchanged `last_seen`. Expect `ready`, `current.total=1`,
+   `complete=1`, `gaps=0`, `current.counts.assigned_to=0`, `change.gaps=-1`
+   and `inputs_changed=true` under the same approved policy.
+
 ## First decision
 
 1. Start with approved local inventory. An empty tenant is not proof of

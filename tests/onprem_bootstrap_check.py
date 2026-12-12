@@ -1,4 +1,4 @@
-"""Checks only the disposable first-login and restored volumes in Docker CI."""
+"""Exercise the public API on disposable first-login and restored volumes only."""
 
 import json
 import os
@@ -8,6 +8,112 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 ORIGIN = "http://127.0.0.1:8000"
 OPENER = build_opener(ProxyHandler({}))
+DESK = "/api/v1/findings/console/metadata"
+RECORDS = "/api/v1/security-findings/findings"
+
+
+def request(auth, path, payload=None, method=None):
+    body = None if payload is None else json.dumps(payload).encode()
+    req = Request(
+        ORIGIN + path,
+        data=body,
+        method=method,
+        headers={**auth, "Content-Type": "application/json", "Origin": ORIGIN},
+    )
+    with OPENER.open(req, timeout=15) as response:
+        return json.load(response)
+
+
+def prepare_handoff(admin):
+    """Exercise a new tenant without touching its database or using a demo feed."""
+    assert request(admin, DESK + "/handoff")["reason"] == "no_approved_policy"
+
+    def provision(name, *scopes):
+        identity = request(
+            admin,
+            "/api/v1/auth/keys",
+            {
+                "user_id": name,
+                "name": name,
+                "role": "security_analyst" if scopes else "viewer",
+                "scopes": ["read:findings", *scopes],
+                "ttl_days": 1,
+            },
+        )
+        assert identity["org_id"] == "default"
+        return {"X-API-Key": identity["plaintext_key"]}
+
+    writer = provision("qa-owner", "write:findings")
+    author = provision("qa-proposer", "metadata:propose")
+    reviewer = provision("qa-reviewer", "metadata:review")
+    reader = provision("qa-reader")
+    entry = request(
+        writer,
+        RECORDS,
+        {
+            "title": "Local operations handoff",
+            "org_id": "default",
+            "asset_id": "qa-queue",
+            "source_tool": "custom",
+            "finding_type": "compliance-gap",
+            "severity": "informational",
+        },
+    )
+    assert entry["status"] == "open" and not entry["assigned_to"]
+    rule = {
+        "name": "Handoff readiness",
+        "max_age_days": 30,
+        "fields": ["assigned_to", "asset_id", "source_tool"],
+    }
+    preview = request(author, DESK + "/preview", rule)
+    assert preview["total"] == preview["gaps"] == 1
+    proposal = request(
+        author, DESK + "/proposals", {"rule": rule, "snapshot": preview["snapshot"]}
+    )
+    review = request(reviewer, DESK + "/preview", rule)
+    assert review["snapshot"] == proposal["snapshot"]
+    request(
+        reviewer,
+        DESK + "/review",
+        {
+            "version": proposal["version"],
+            "digest": proposal["digest"],
+            "decision": "approved",
+            "reason": "Checked the local handoff policy",
+        },
+    )
+    before = request(reader, DESK + "/handoff")
+    assert before["status"] == "blocked" and before["current"]["gaps"] == 1
+    updated = request(
+        writer,
+        RECORDS + "/" + entry["id"] + "/status",
+        {"status": "open", "assigned_to": "operations"},
+        method="PATCH",
+    )
+    assert updated["last_seen"] == entry["last_seen"]
+    assert updated["status"] == "open" and updated["assigned_to"] == "operations"
+    after = request(reader, DESK + "/handoff")
+    assert after["status"] == "ready"
+    assert after["approved_snapshot"] == before["approved_snapshot"]
+    assert after["policy"]["proposal_digest"] == proposal["digest"]
+    print("Fresh inventory, independent approval and blocked-to-ready handoff verified")
+
+
+def verify_handoff(admin):
+    desk = request(admin, DESK)
+    assert desk["events"] == 2 and not desk["pending"]
+    assert desk["active"]["author"] == "qa-proposer"
+    assert desk["active"]["reviewer"] == "qa-reviewer"
+    gate = desk["handoff"]
+    assert gate["status"] == "ready" and gate["inputs_changed"]
+    assert gate["policy"]["version"] == 1
+    assert gate["policy"]["proposal_digest"] == desk["active"]["digest"]
+    assert gate["approval_baseline"]["gaps"] == 1
+    assert gate["current"]["total"] == gate["current"]["complete"] == 1
+    assert gate["change"]["gaps"] == -1
+    print("Verified policy ledger head:", desk["ledger_head"])
+    print("Verified approved proposal:", gate["policy"]["proposal_digest"])
+    print("Verified inventory snapshot:", gate["current"]["snapshot"])
 
 
 def login(expected, password, replacement=None):
@@ -35,11 +141,7 @@ def login(expected, password, replacement=None):
             Request(ORIGIN + "/api/v1/auth/me", headers=auth), timeout=15
         ) as me:
             assert json.load(me)["id"] == data["user"]["id"]
-        with OPENER.open(
-            Request(ORIGIN + "/api/v1/findings/console/metadata/handoff", headers=auth),
-            timeout=15,
-        ) as gate:
-            assert json.load(gate)["reason"] == "no_approved_policy"
+        return auth
 
 
 if __name__ == "__main__":
@@ -50,5 +152,8 @@ if __name__ == "__main__":
     else:
         assert sys.argv[1] == "restored"
     login(401, "admin")
-    login(200, new)
+    session = login(200, new)
+    if sys.argv[1] == "setup":
+        prepare_handoff(session)
+    verify_handoff(session)
     print("Local identity, password replacement and handoff API verified:", sys.argv[1])

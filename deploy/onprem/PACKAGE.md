@@ -42,6 +42,13 @@ release process and deliver it independently of the tar. Supply a trusted
 copy of this revision's `package_release.py` separately for verification.
 Do not execute the copy inside an unchecked release.
 
+When using a candidate from GitHub Actions, unzip the downloaded artifact
+into a new private directory. It contains `aldeci-onprem.tar`, a checksum
+for that tar, and `aldeci-receipt.json`. The ZIP checksum is different.
+Use the build job's receipt and revision as inputs to independent approval.
+The bundled checksum and JSON are convenient for comparison, not an
+independent trust channel. They are not signed.
+
 ## On the offline host
 
 Set `RELEASE` to the local release tar path and `APPROVED_SHA256` to the

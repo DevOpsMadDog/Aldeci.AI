@@ -6,19 +6,26 @@ if (( $# > 1 )) || [[ $# == 1 && ${1:-} != --first-login ]]; then
     echo 'Usage: ./serve-local.sh [--first-login]' >&2
     exit 2
 fi
+mode=${1:-}
 ./preflight.sh
 stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
 bound=$(ss -H -ltn 'sport = :8000')
 [[ -z $bound ]] || { echo 'Host port 8000 is in use. No changes made.' >&2; exit 1; }
 existing=$("${stack[@]}" ps -q aldeci)
-if [[ ${1:-} == --first-login ]]; then
+if [[ $mode == --first-login ]]; then
+    # Once Compose creates the volume, setup cannot be retried on it.
+    for tool in ip awk; do
+        command -v "$tool" >/dev/null ||
+            { echo "First login requires $tool on the host. No changes made." >&2; exit 1; }
+    done
     # An installation may already contain inventory or managed keys even if
     # the password account store is empty. Never arm setup on such a volume.
     volumes=$(docker volume ls --format '{{.Name}}')
-    [[ -z $existing ]] && ! grep -Fxq 'aldeci-onprem_state' <<< "$volumes" ||
+    [[ -z $existing && $'\n'$volumes$'\n' != *$'\naldeci-onprem_state\n'* ]] ||
         { echo 'First login requires a new installation. Existing data retained.' >&2; exit 1; }
 fi
 ready=false
+loopback=false
 listener=
 cleanup() {
     if [[ -n $listener ]]; then
@@ -29,6 +36,9 @@ cleanup() {
     if [[ $ready == false && -z $existing ]]; then
         echo 'Launch failed. Stopping the newly started service; retaining its volume.' >&2
         "${stack[@]}" stop aldeci || echo 'Check the Compose service state manually.' >&2
+        if [[ $mode == --first-login ]]; then
+            echo 'If the volume now exists, use ./serve-local.sh without --first-login and follow site account provisioning. Do not delete the volume.' >&2
+        fi
     fi
 }
 trap cleanup EXIT
@@ -55,15 +65,20 @@ listener=$!
 for attempt in {1..10}; do
     kill -0 "$listener" 2>/dev/null || { echo 'The local listener exited.' >&2; exit 1; }
     if curl --noproxy '*' -fs --max-time 3 http://127.0.0.1:8000/health >/dev/null; then
-        ready=true
+        loopback=true
         break
     fi
     sleep 0.25
 done
-[[ $ready == true ]] || { echo 'Loopback health check failed.' >&2; exit 1; }
-if [[ ${1:-} == --first-login ]]; then
-    gateway=$(ip -4 route get "$address" | awk '{for(i=1;i<NF;i++) if ($i=="src") print $(i+1)}')
+[[ $loopback == true ]] || { echo 'Loopback health check failed.' >&2; exit 1; }
+if [[ $mode == --first-login ]]; then
+    if ! gateway=$(ip -4 route get "$address" | awk '{for(i=1;i<NF;i++) if ($i=="src") print $(i+1)}') ||
+        [[ ! $gateway =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+        echo 'Cannot determine the local bridge source address for first login.' >&2
+        exit 1
+    fi
     "${stack[@]}" exec -T aldeci python -m core.first_admin "$gateway"
 fi
+ready=true
 echo 'ALDECI is ready on http://127.0.0.1:8000/'
 wait "$listener"

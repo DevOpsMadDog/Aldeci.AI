@@ -125,6 +125,25 @@
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
+.mq-identifiers summary {
+  width: fit-content;
+  padding-block: 8px;
+  color: var(--accent);
+  font-weight: 550;
+}
+.mq-identifiers dt {
+  margin-top: 8px;
+}
+.mq-identifiers code {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
 .mq-totals {
   display: flex;
   flex-wrap: wrap;
@@ -217,7 +236,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .mq .al-control,
-  .mq .al-link {
+  .mq .al-link,
+  .mq-identifiers summary {
     min-height: 44px;
   }
   .mq label.mq-check {

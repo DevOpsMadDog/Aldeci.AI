@@ -44,38 +44,24 @@ interface SSOProvider {
 const FEATURES = [
   {
     icon: Zap,
-    label: "Ingest what you already scan",
-    sub: "60+ formats — SARIF, Snyk, Trivy, SBOM. No agents.",
+    label: "Keep your existing tools",
+    sub: "Bring current records into one local inventory.",
   },
   {
     icon: Cpu,
-    label: "Multi-model AI council",
-    sub: "5-vendor consensus verdicts — never fabricated",
+    label: "Check record quality",
+    sub: "Identify missing owners, source tools and asset IDs.",
   },
   {
     icon: Lock,
-    label: "Self-hosted & air-gap ready",
-    sub: "Your security data never leaves your perimeter",
+    label: "Review local policy",
+    sub: "A second named reviewer decides whether a rule takes effect.",
   },
   {
     icon: Users,
-    label: "Signed compliance evidence",
-    sub: "EU AI Act · NIST 800-53 · SSDF",
+    label: "Compare handoff evidence",
+    sub: "Check current counts against the approved baseline.",
   },
-];
-
-const STAT_PILLS = [
-  { value: "60+", label: "Scanner formats" },
-  { value: "5", label: "AI council models" },
-  { value: "100%", label: "Self-hosted" },
-];
-
-// Who the platform is BUILT FOR (honest — not a claim of existing customers).
-const TRUSTED_BY = [
-  "Defense & Gov",
-  "Regulated FinServ",
-  "Critical Infrastructure",
-  "Air-gapped Programs",
 ];
 
 // ── Animations ────────────────────────────────────────────────────────────────
@@ -323,7 +309,7 @@ export default function LoginPage() {
                 letterSpacing: "-0.02em",
               }}
             >
-              Unified security
+              Are your findings
               <br />
               <span
                 style={{
@@ -334,12 +320,11 @@ export default function LoginPage() {
                   backgroundClip: "text",
                 }}
               >
-                intelligence platform
+                ready to hand off?
               </span>
             </h2>
             <p style={{ color: "oklch(0.60 0.01 250)" }} className="text-base leading-relaxed">
-              ASPM · CTEM · CSPM converged into a single self-hosted platform.
-              AI-native from day one.
+              Use the ALDECI Console to check open records against your team's approved requirements.
             </p>
           </motion.div>
         </motion.div>
@@ -386,52 +371,12 @@ export default function LoginPage() {
             ))}
           </div>
 
-          {/* Stat pills */}
-          <motion.div {...fadeUp(0.55)} className="flex gap-3 flex-wrap">
-            {STAT_PILLS.map((s) => (
-              <div
-                key={s.label}
-                className="flex flex-col items-center rounded-xl px-4 py-3"
-                style={{
-                  background: "oklch(0.15 0.015 250 / 0.6)",
-                  border: "1px solid oklch(0.30 0.02 250 / 0.5)",
-                  backdropFilter: "blur(8px)",
-                }}
-              >
-                <span
-                  className="text-xl font-bold tabular-nums"
-                  style={{ color: "oklch(0.72 0.16 185)" }}
-                >
-                  {s.value}
-                </span>
-                <span className="text-xs mt-0.5" style={{ color: "oklch(0.50 0.01 250)" }}>
-                  {s.label}
-                </span>
-              </div>
-            ))}
-          </motion.div>
         </div>
 
-        {/* Bottom: Social proof */}
         <motion.div {...fadeUp(0.65)} className="relative z-10 pt-8 border-t" style={{ borderColor: "oklch(0.22 0.01 250 / 0.6)" }}>
-          <p className="text-xs mb-3" style={{ color: "oklch(0.45 0.01 250)" }}>
-            Built for environments that can't use cloud security SaaS
+          <p className="text-xs mb-3" style={{ color: "oklch(0.70 0.01 250)" }}>
+            A ready handoff confirms record completeness, not application safety.
           </p>
-          <div className="flex flex-wrap gap-2">
-            {TRUSTED_BY.map((label) => (
-              <span
-                key={label}
-                className="rounded-md px-2.5 py-1 text-xs font-medium"
-                style={{
-                  background: "oklch(0.18 0.01 250 / 0.8)",
-                  color: "oklch(0.65 0.01 250)",
-                  border: "1px solid oklch(0.28 0.01 250 / 0.5)",
-                }}
-              >
-                {label}
-              </span>
-            ))}
-          </div>
         </motion.div>
       </div>
 
@@ -867,7 +812,7 @@ export default function LoginPage() {
           style={{ color: "oklch(0.32 0.01 250)" }}
         >
           <Lock className="h-3 w-3" />
-          <span>TLS 1.3 · Self-hosted · Air-gap capable</span>
+          <span>Use your organization’s approved ALDECI service.</span>
         </motion.div>
       </div>
     </div>

@@ -9,7 +9,8 @@ API. The runtime needs no image registry, hosted database or cloud model.
 
 Use native Linux with a local Docker Engine and a host-reachable private bridge,
 Docker Compose v2 supporting `pull_policy: never` and `up --wait`, Bash, curl,
-iproute2 (`ss`) and the site-approved socat package. Reserve host port 8000.
+iproute2 (`ss` and `ip`), awk and the site-approved socat package.
+Reserve host port 8000.
 Docker Desktop and rootless setups without host bridge access are not supported.
 Transfer this directory and an approved image archive for the host architecture
 through your offline release process. Verify the archive against the release
@@ -92,8 +93,10 @@ an outbound network to work around a failed check.
 
 ## Data and limits
 
-See [Metadata quality](METADATA.md) to provision separate named roles and
-exercise a proposal. The startup credential alone cannot approve a rule.
+See [Metadata quality](METADATA.md) to provision separate named roles,
+[record a current observation](METADATA.md#first-record-and-handoff-check)
+and exercise an independent approval. The startup credential alone cannot
+approve a rule. An empty inventory is not an accepted handoff.
 Use the [handoff gate](HANDOFF.md) for an aggregate decision in a downstream
 workflow. A ready result means the selected metadata checks passed, not that
 the underlying software is safe to release.

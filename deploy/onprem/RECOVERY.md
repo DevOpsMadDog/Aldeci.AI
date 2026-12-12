@@ -13,7 +13,11 @@ Run from the transferred on-premises directory (in a source checkout,
 Use local paths visible to the operator, not container paths unless running
 inside that container. Replace the example paths below. Prepare private output
 directories on a local filesystem supporting hard links, with enough free space
-for the copy. Choose a new name for each snapshot.
+for the copy. Choose a new name for each snapshot. In the supplied Compose
+layout the inventory and policy history share
+`/app/data/security_findings_engine.db` inside the container on the
+`aldeci-onprem_state` volume. The host path below is an example, not a
+second database. The identity store is **not** in this file.
 
 ```sh
 python3 sqlite_recovery.py backup /data/metadata.db /backups/run-001.db

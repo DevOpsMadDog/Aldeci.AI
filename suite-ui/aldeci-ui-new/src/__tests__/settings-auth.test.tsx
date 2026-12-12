@@ -160,12 +160,13 @@ describe("LoginPage", () => {
     renderPage(<P />);
     expect(screen.getAllByText(/Sign in/i).length).toBeGreaterThan(0);
   });
-  it("renders email and password inputs", async () => {
+  it("accepts a local username as well as a work email", async () => {
     const P = (await import("@/pages/auth/LoginPage")).default;
     renderPage(<P />);
-    // Label text is "Work Email" (not "Email") per the component's label copy
-    await waitFor(() => expect(screen.getByLabelText("Work Email")).toBeInTheDocument());
-    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    const identifier = await screen.findByRole("textbox", { name: "Username or work email" });
+    expect(identifier).toHaveAttribute("type", "text");
+    expect(identifier).toHaveAttribute("autocomplete", "username");
+    expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
   });
   it("has submit button", async () => {
     const P = (await import("@/pages/auth/LoginPage")).default;

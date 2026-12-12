@@ -168,7 +168,9 @@ try {
       distinctSnapshots: snapshots.size,
     }));
   }
+  const submission = author.waitForResponse((r) => r.url().endsWith("/metadata/proposals"));
   await click(author, "Submit proposal");
+  const proposed = await (await submission).json();
   await click(author, "Preview proposal v1");
   await author.getByText("Gaps by check").waitFor();
   assert.equal(await author.getByRole("button", { name: "Approve v1" }).count(), 0);
@@ -176,9 +178,24 @@ try {
   const headings = await reviewer.locator(".mq h2").allTextContents();
   assert.equal(headings[0], "Pending proposals (1)");
   await click(reviewer, "Preview proposal v1");
+  async function readProposalDigest(scope) {
+    const toggle = scope.getByText("Proposal digest and data snapshot", { exact: true });
+    await toggle.click();
+    const digest = await scope.getByLabel("Proposal digest", { exact: true }).innerText();
+    assert.match(digest, /^[0-9a-f]{64}$/);
+    assert.equal(await scope.getByLabel("Data snapshot at submission").innerText(), proposed.snapshot);
+    assert.notEqual(digest, proposed.snapshot);
+    assert(await scope.page().evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await toggle.click();
+    return digest;
+  }
+  const pinnedDigest = await readProposalDigest(reviewer.getByRole("article").filter({ hasText: "Close preview v1" }));
+  assert.equal(pinnedDigest, proposed.digest);
   await reviewer.getByLabel("Review reason").fill("Checked completeness and attribution");
   await click(reviewer, "Approve v1");
   await reviewer.getByText("Approved", { exact: true }).waitFor();
+  assert.equal(await readProposalDigest(reviewer.getByRole("article").filter({ hasText: "Approved" })), pinnedDigest);
+  assert.equal(await readProposalDigest(reviewer.getByRole("region", { name: "Evidence handoff" })), pinnedDigest);
   assert(await reviewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await browse(reviewer);
   const reader = await open("reader", 1280);
@@ -196,11 +213,12 @@ try {
     for (const row of report.examples) assert.deepEqual(Object.keys(row).sort(), ["id", "missing"]);
     return report.snapshot;
   }
-  const digest = await exported();
+  const approvedSnapshot = await exported();
+  assert.equal(approvedSnapshot, proposed.snapshot);
   await browse(reader, true);
-  assert.equal(await exported(), digest);
+  assert.equal(await exported(), approvedSnapshot);
   await reader.reload();
-  assert.equal(await exported(), digest);
+  assert.equal(await exported(), approvedSnapshot);
   const corrected = once(channel, "line", { signal: AbortSignal.timeout(15000) });
   service.stdin.end("assign-100\n");
   assert.equal(JSON.parse((await corrected)[0]).changed, 100);
@@ -214,11 +232,12 @@ try {
   assert.equal(gate.change.gaps, -100);
   assert.equal(gate.current.gaps, 4900);
   assert.equal(gate.approval_baseline.gaps, 5000);
-  assert.equal(gate.approved_snapshot, digest);
-  assert.notEqual(gate.current.snapshot, digest);
+  assert.equal(gate.policy.proposal_digest, pinnedDigest);
+  assert.equal(gate.approved_snapshot, approvedSnapshot);
+  assert.notEqual(gate.current.snapshot, approvedSnapshot);
   assert.equal(gate.inputs_changed, true);
   assert(!JSON.stringify(gate).includes("qa-") && !JSON.stringify(gate).includes("examples"));
-  const check = spawnSync("python", ["deploy/onprem/handoff_gate.py", "--proposal-digest", gate.policy.proposal_digest],
+  const check = spawnSync("python", ["deploy/onprem/handoff_gate.py", "--proposal-digest", pinnedDigest],
     { cwd: root, input: JSON.stringify(gate), encoding: "utf8" });
   assert.equal(check.status, 1);
   assert.deepEqual(JSON.parse(check.stdout), { status: "blocked", reason: "metadata_gaps" });
