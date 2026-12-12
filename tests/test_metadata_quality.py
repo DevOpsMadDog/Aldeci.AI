@@ -142,6 +142,9 @@ def test_two_people_review_and_reopen(local):
 
 def test_handoff_is_conservative_scoped_and_aggregate_only(local):
     engine, principal = local
+    # Short IDs such as "01" also occur in timestamps and hashes.
+    with closing(engine._conn()) as db, db:
+        db.execute("UPDATE security_findings SET id='private-record-' || id")
     author, reviewer = principal("author"), principal("reviewer")
     reader = principal("reader", "viewer")
     path = BASE + "/handoff"
@@ -155,9 +158,53 @@ def test_handoff_is_conservative_scoped_and_aggregate_only(local):
     decision = submit(author)
     assert reader.get(path).json() == no_policy
     assert reviewer.post(BASE + "/review", json=decision).status_code == 200
+
+    def assert_aggregate_only(payload, *, has_change):
+        assert "private-record-" not in str(payload)
+        expected = set(no_policy) | {
+            "policy",
+            "current",
+            "approved_snapshot",
+            "inputs_changed",
+            "approval_baseline",
+        }
+        if has_change:
+            expected.add("change")
+        assert set(payload) == expected
+        assert payload["schema"] == no_policy["schema"]
+        assert payload["scope"] == no_policy["scope"]
+        assert type(payload["inputs_changed"]) is bool
+        timestamp = "2026-10-31T09:00:00+00:00"
+        assert payload["policy"] == {
+            "version": decision["version"],
+            "proposal_digest": decision["digest"],
+            "reviewed_at": timestamp,
+            "required_fields": sorted(RULE["fields"]),
+            "max_age_days": RULE["max_age_days"],
+        }
+        for digest in (payload["approved_snapshot"], payload["current"]["snapshot"]):
+            assert isinstance(digest, str) and len(digest) == 64
+            assert set(digest) <= set("0123456789abcdef")
+        metrics = {"as_of", "total", "complete", "gaps", "counts"}
+        assert set(payload["current"]) == metrics | {"snapshot"}
+        assert set(payload["approval_baseline"]) == metrics
+        for section in ("current", "approval_baseline"):
+            assert payload[section]["as_of"] == timestamp
+            assert type(payload[section]["complete"]) is int
+        if has_change:
+            assert set(payload["change"]) == {"total", "gaps", "counts"}
+        for section in ("current", "approval_baseline", "change"):
+            if section not in payload:
+                continue
+            values = payload[section]
+            assert type(values["total"]) is int and type(values["gaps"]) is int
+            assert set(values["counts"]) == {*RULE["fields"], "stale", "invalid_date"}
+            assert all(type(n) is int for n in values["counts"].values())
+
     res = reader.get(path)
     assert "no-store" in res.headers["cache-control"]
     gate = res.json()
+    assert_aggregate_only(gate, has_change=True)
     assert gate == reader.get(BASE).json()["handoff"]
     assert gate["status"] == "blocked" and gate["reason"] == "metadata_gaps"
     assert gate["current"]["gaps"] == 4 and gate["current"]["total"] == 5
@@ -180,6 +227,7 @@ def test_handoff_is_conservative_scoped_and_aggregate_only(local):
                     asset_id='app',last_seen='2026-10-31T08:00:00Z' WHERE org_id='a'"""
         )
     clear = reader.get(path).json()
+    assert_aggregate_only(clear, has_change=True)
     assert clear["status"] == "ready" and clear["reason"] == "all_records_complete"
     assert clear["change"]["gaps"] == -4 and clear["inputs_changed"]
     assert clear["change"]["counts"]["invalid_date"] == -3
@@ -187,6 +235,7 @@ def test_handoff_is_conservative_scoped_and_aggregate_only(local):
     with closing(engine._conn()) as db, db:
         db.execute("UPDATE security_findings SET status='resolved' WHERE org_id='a'")
     empty = reader.get(path).json()
+    assert_aggregate_only(empty, has_change=False)
     assert empty["status"] == "not_evaluated" and empty["reason"] == "no_open_records"
     assert "change" not in empty
 

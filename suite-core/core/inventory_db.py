@@ -30,6 +30,8 @@ class InventoryDB:
     def _init_tables(self):
         """Create or migrate the schema atomically across concurrent workers."""
         with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
             # executescript can commit a prior transaction. Start the writer
             # lock inside it and keep it through schema inspection and upgrade.
             conn.executescript(

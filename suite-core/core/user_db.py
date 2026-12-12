@@ -63,6 +63,8 @@ class UserDB:
     def _init_tables(self):
         """Create or migrate the schema atomically across concurrent workers."""
         with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
             # executescript can commit a pending transaction, so acquire the
             # writer lock inside the script, before any schema checks. The
             # connection context commits both migrations or rolls them back.

@@ -184,14 +184,14 @@ class Notification(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _get_db(db_path: str = _DB_PATH) -> sqlite3.Connection:
+def _get_db(db_path: str = _DB_PATH, *, timeout: float = 10) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=10)
+    conn = sqlite3.connect(db_path, timeout=timeout)
     conn.row_factory = sqlite3.Row
     try:
         # Competing first opens can return SQLITE_BUSY immediately while
         # switching journal modes, before SQLite's busy timeout takes effect.
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + timeout
         while True:
             try:
                 conn.execute("PRAGMA journal_mode=WAL").fetchone()
@@ -237,9 +237,9 @@ class NotificationEngine:
     def __init__(self, db_path: str = _DB_PATH) -> None:
         self._db_path = db_path
         self._lock = threading.Lock()
-        # Initialize schema
+        # Allow longer for a competing schema upgrade only at startup.
         with self._lock:
-            conn = _get_db(self._db_path)
+            conn = _get_db(self._db_path, timeout=30)
             conn.close()
 
     # ------------------------------------------------------------------

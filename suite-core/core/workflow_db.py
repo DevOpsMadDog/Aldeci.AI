@@ -30,6 +30,8 @@ class WorkflowDB:
     def _init_tables(self):
         """Create and upgrade the workflow schema as one transaction."""
         with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
             # executescript can commit an earlier transaction. Lock in the
             # script before inspecting the schema, not after it returns.
             conn.executescript(

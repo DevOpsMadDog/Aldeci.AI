@@ -1,9 +1,9 @@
 """Concurrent startup against disposable analytics and audit stores."""
 
 import sqlite3
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from core.analytics_db import AnalyticsDB
@@ -84,3 +84,35 @@ def test_failed_index_creation_rolls_back_migration(tmp_path, store):
             manager(str(path))
         assert "org_id" not in {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
         assert db.execute(f"SELECT id FROM {table}").fetchall() == [("old",)]
+
+
+def test_analytics_startup_waits_past_default_lock_timeout(tmp_path):
+    path = tmp_path / "analytics.db"
+    _legacy_store(path, "findings")
+    attempting_lock = Event()
+
+    def trace(sql):
+        if sql.strip().upper().startswith("BEGIN IMMEDIATE"):
+            attempting_lock.set()
+
+    class TracedAnalyticsDB(AnalyticsDB):
+        def _get_connection(self):
+            conn = super()._get_connection()
+            conn.set_trace_callback(trace)
+            return conn
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with closing(sqlite3.connect(path)) as writer, writer:
+            writer.execute("BEGIN IMMEDIATE")
+            startup = pool.submit(TracedAnalyticsDB, str(path))
+            # Start the clock at the actual lock attempt, not thread creation.
+            assert attempting_lock.wait(timeout=2)
+            done, _ = wait([startup], timeout=5.25)
+        # The writer has now released its lock, including on assertion failure.
+        db = startup.result(timeout=2)
+        assert not done
+
+    with closing(db._get_connection()) as conn:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+        row = conn.execute("SELECT id, org_id FROM findings").fetchone()
+        assert tuple(row) == ("old", "default")

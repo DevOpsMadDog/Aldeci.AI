@@ -16,6 +16,9 @@ SETUP = {"email": "admin", "password": "admin"}
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
+    # The router creates a relative data/audit.db on first import. Also replace
+    # the sink explicitly when another test has already imported the router.
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FIXOPS_JWT_SECRET", secrets.token_urlsafe(48))
     monkeypatch.setenv("FIXOPS_API_TOKEN", secrets.token_urlsafe(48))
     monkeypatch.setenv("FIXOPS_USERS_DB", str(tmp_path / "users.db"))
@@ -24,9 +27,13 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setenv("FIXOPS_DISABLE_RATE_LIMIT", "1")
     from apps.api import auth_router
     from core import first_admin
+    from core.audit_logger import create_audit_logger
     from core.user_db import UserDB
 
     store = UserDB()
+    monkeypatch.setattr(
+        auth_router, "_auth_audit", create_audit_logger(tmp_path / "audit.db")
+    )
     monkeypatch.setattr(auth_router, "_user_db", store)
     monkeypatch.setattr(auth_router, "_login_failures", {})
     app = FastAPI()
