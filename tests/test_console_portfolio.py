@@ -57,3 +57,21 @@ def test_filtered_summary_and_search(client):
     assert client.get(PATH + "?asset=other").json()["total"] == 0
     assert client.get(PATH + "?q=%25").json()["total"] == 0
     assert client.get(PATH + "?limit=101").status_code == 422
+
+
+def test_inventory_requires_read_scope_and_uses_the_credentials_tenant(
+    client, monkeypatch, tmp_path
+):
+    from core.key_manager import KeyManager
+
+    monkeypatch.setenv("FIXOPS_DATA_DIR", str(tmp_path))
+    keys = KeyManager()
+    for scope, code in (("read:sbom", 403), ("read:findings", 200)):
+        _, key = keys.create_key(
+            "reader", "portfolio", role="viewer", org_id="beta", scopes=[scope]
+        )
+        response = client.get(PATH, headers={"X-API-Key": key})
+        assert response.status_code == code
+        if code == 200:
+            assert response.json()["total"] == 1
+            assert response.json()["findings"][0]["id"] == "other"

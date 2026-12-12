@@ -4,14 +4,17 @@ from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from apps.api.auth_deps import api_key_auth
+from apps.api.auth_deps import api_key_auth, require_scope
 from apps.api.dependencies import get_org_id
 from fastapi import APIRouter, Depends, Query
 
 router = APIRouter()
 
 
-@router.get("/api/v1/findings/console/open", dependencies=[Depends(api_key_auth)])
+@router.get(
+    "/api/v1/findings/console/open",
+    dependencies=[Depends(api_key_auth), Depends(require_scope("read:findings"))],
+)
 def open_portfolio(
     org_id: str = Depends(get_org_id),
     asset: Optional[list[str]] = Query(None, max_length=100),

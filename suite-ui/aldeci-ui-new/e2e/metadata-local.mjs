@@ -3,7 +3,8 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,12 +21,16 @@ const paths = [
   "suite-integrations",
   ".",
 ];
+// Uvicorn may re-raise SIGTERM before Python's TemporaryDirectory can exit.
+// Own a fresh parent so cleanup also works on forced termination or test failure.
+const qaHome = await mkdtemp(join(homedir(), ".aldeci-metadata-qa-"));
 const service = spawn("python", ["tests/onprem_metadata_server.py"], {
   cwd: root,
   stdio: ["ignore", "ignore", "ignore", "pipe"],
   env: {
     PATH: process.env.PATH,
-    HOME: process.env.HOME,
+    HOME: qaHome,
+    PYTHONUSERBASE: process.env.PYTHONUSERBASE || join(homedir(), ".local"),
     PYTHONPATH: paths.map((s) => join(root, s)).join(":"),
   },
 });
@@ -141,11 +146,16 @@ try {
 } finally {
   clearTimeout(startup);
   channel.close();
-  await browser?.close();
-  if (service.exitCode === null) {
-    const force = setTimeout(() => service.kill("SIGKILL"), 12000);
-    service.kill("SIGTERM");
-    await once(service, "close");
-    clearTimeout(force);
+  try {
+    await browser?.close();
+  } finally {
+    if (service.pid && service.exitCode === null && service.signalCode === null) {
+      const force = setTimeout(() => service.kill("SIGKILL"), 12000);
+      const closed = once(service, "close");
+      service.kill("SIGTERM");
+      await closed;
+      clearTimeout(force);
+    }
+    await rm(qaHome, { recursive: true, force: true });
   }
 }

@@ -1,15 +1,9 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { apiGet, type Result } from "./api";
+import { parsePortfolio } from "./configured-assets";
 
 export const endpoint = "/api/v1/findings/console/open";
-export const configuredAssets = Array.from(
-  new Set<string>(
-    String(import.meta.env.VITE_PORTFOLIO_ASSETS || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
-  ),
-);
+export const configuredAssets = parsePortfolio(import.meta.env.VITE_PORTFOLIO_ASSETS);
 export type Filters = { severity?: string; asset?: string };
 export const Scope = createContext({
   portfolio: false,

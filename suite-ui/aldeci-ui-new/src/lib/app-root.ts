@@ -37,8 +37,8 @@ export const APP_BASENAME: string = APP_ROOT.pathname.replace(/\/$/, "");
 
 /** Resolve a configured API base: absolute URLs pass through, relative ones
  * (e.g. "api" or a reverse-proxy path) are taken relative to APP_ROOT. */
-export function resolveApiBase(base: string): string {
-  if (!base) return APP_ROOT.origin;
+export function resolveApiBase(base: string, root = APP_ROOT): string {
+  if (!base) return root.href.replace(/\/$/, "");
   if (/^https?:\/\//i.test(base)) return base.replace(/\/$/, "");
-  return new URL(base, APP_ROOT).href.replace(/\/$/, "");
+  return new URL(base, root).href.replace(/\/$/, "");
 }

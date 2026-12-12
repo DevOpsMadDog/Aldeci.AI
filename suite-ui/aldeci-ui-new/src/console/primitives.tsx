@@ -192,7 +192,9 @@ export function Verdict({ verdict, confidence }: { verdict?: string; confidence?
     // asserting something it never measured.
     return <span className="text-[11px] text-slate-600">not assessed</span>;
   }
-  const style = VERDICTS[verdict] ?? {label: verdict.replace(/_/g, " "), className: VERDICTS.defer.className};
+  const style = Object.prototype.hasOwnProperty.call(VERDICTS, verdict)
+    ? VERDICTS[verdict]
+    : { label: verdict.replace(/_/g, " "), className: VERDICTS.defer.className };
   return (
     <span className="inline-flex items-center gap-2">
       <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${style.className}`}>
