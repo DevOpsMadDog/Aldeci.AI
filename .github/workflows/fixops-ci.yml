@@ -82,7 +82,9 @@ jobs:
           FIXOPS_JWT_SECRET: 'test-jwt-secret-for-ci-testing'
           FIXOPS_MODE: 'enterprise'
           FIXOPS_EVIDENCE_KEY: 'Zz6A0n4P3skS8F6edSxE2xe50Tzw9uQWGWp9JYG1ChE='
-        run: pytest -q --timeout=10
+        # Keep full tracebacks without pytest parsing large source files or
+        # assuming every interrupted Python 3.11 frame has a line number.
+        run: pytest -q --timeout=10 --tb=native
       - name: Comprehensive API smoke tests
         env:
           FIXOPS_DISABLE_TELEMETRY: '1'

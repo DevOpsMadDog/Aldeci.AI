@@ -11,19 +11,17 @@ Covers:
 from __future__ import annotations
 
 import json
-import os
 import urllib.error
 from io import BytesIO
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
-
 from core.aldeci_client import ALDECIClient, ALDECIError
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _mock_response(payload, status: int = 200):
     """Return a context-manager mock that yields a readable HTTP response."""
@@ -51,19 +49,23 @@ def _http_error(code: int, body=None):
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def client():
     return ALDECIClient(base_url="http://localhost:8000", api_key="test-key")
 
 
 @pytest.fixture
-def client_no_key():
+def client_no_key(monkeypatch):
+    # An empty constructor argument falls back to the environment.
+    monkeypatch.delenv("ALDECI_API_KEY", raising=False)
     return ALDECIClient(base_url="http://localhost:8000", api_key="")
 
 
 # ---------------------------------------------------------------------------
 # 1. Constructor & environment variable fallback
 # ---------------------------------------------------------------------------
+
 
 def test_constructor_explicit_values():
     c = ALDECIClient(base_url="http://myserver:9000", api_key="secret")
@@ -101,6 +103,7 @@ def test_constructor_default_timeout():
 # 2. _headers — API key injection
 # ---------------------------------------------------------------------------
 
+
 def test_headers_includes_api_key(client):
     h = client._headers()
     assert h["X-API-Key"] == "test-key"
@@ -117,8 +120,11 @@ def test_headers_no_api_key_omits_header(client_no_key):
 # 3. Error handling — ALDECIError raised on 4xx / 5xx
 # ---------------------------------------------------------------------------
 
+
 def test_request_raises_on_404(client):
-    with patch("urllib.request.urlopen", side_effect=_http_error(404, {"detail": "not found"})):
+    with patch(
+        "urllib.request.urlopen", side_effect=_http_error(404, {"detail": "not found"})
+    ):
         with pytest.raises(ALDECIError) as exc_info:
             client._get("/api/v1/missing")
     assert exc_info.value.status_code == 404
@@ -126,14 +132,19 @@ def test_request_raises_on_404(client):
 
 
 def test_request_raises_on_403(client):
-    with patch("urllib.request.urlopen", side_effect=_http_error(403, {"detail": "forbidden"})):
+    with patch(
+        "urllib.request.urlopen", side_effect=_http_error(403, {"detail": "forbidden"})
+    ):
         with pytest.raises(ALDECIError) as exc_info:
             client._get("/api/v1/protected")
     assert exc_info.value.status_code == 403
 
 
 def test_request_raises_on_500(client):
-    with patch("urllib.request.urlopen", side_effect=_http_error(500, {"detail": "server error"})):
+    with patch(
+        "urllib.request.urlopen",
+        side_effect=_http_error(500, {"detail": "server error"}),
+    ):
         with pytest.raises(ALDECIError) as exc_info:
             client._get("/api/v1/crash")
     assert exc_info.value.status_code == 500
@@ -148,6 +159,7 @@ def test_aldeci_error_str_representation():
 # ---------------------------------------------------------------------------
 # 4. Health endpoints
 # ---------------------------------------------------------------------------
+
 
 def test_health(client):
     payload = {"status": "ok"}
@@ -174,9 +186,12 @@ def test_deployment_health(client):
 # 5. SBOM Export
 # ---------------------------------------------------------------------------
 
+
 def test_sbom_export_cyclonedx(client):
     payload = {"bomFormat": "CycloneDX", "specVersion": "1.4", "components": []}
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.sbom_export_cyclonedx("my-service", org_id="acme")
     assert result["bomFormat"] == "CycloneDX"
     # Verify POST body was sent
@@ -205,8 +220,12 @@ def test_sbom_projects(client):
 # 6. SOC — Alert Triage
 # ---------------------------------------------------------------------------
 
+
 def test_alert_queue(client):
-    payload = [{"alert_id": "a1", "priority": "p1"}, {"alert_id": "a2", "priority": "p2"}]
+    payload = [
+        {"alert_id": "a1", "priority": "p1"},
+        {"alert_id": "a2", "priority": "p2"},
+    ]
     with patch("urllib.request.urlopen", return_value=_mock_response(payload)):
         result = client.alert_queue(org_id="acme")
     assert len(result) == 2
@@ -215,8 +234,11 @@ def test_alert_queue(client):
 
 def test_alerts_with_status_filter(client):
     payload = [{"alert_id": "a1", "status": "open"}]
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.alerts(org_id="acme", status="open")
+    assert result == payload
     url = mock_open.call_args[0][0].full_url
     assert "status=open" in url
     assert "org_id=acme" in url
@@ -232,6 +254,7 @@ def test_alert_stats(client):
 # ---------------------------------------------------------------------------
 # 7. SOC — Incident Orchestration
 # ---------------------------------------------------------------------------
+
 
 def test_incidents(client):
     payload = [{"incident_id": "i1", "severity": "critical"}]
@@ -249,8 +272,12 @@ def test_incident_metrics(client):
 
 def test_create_incident(client):
     payload = {"incident_id": "new-1", "title": "Ransomware detected"}
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
-        result = client.create_incident("Ransomware detected", "critical", org_id="acme")
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
+        result = client.create_incident(
+            "Ransomware detected", "critical", org_id="acme"
+        )
     assert result["incident_id"] == "new-1"
     body = json.loads(mock_open.call_args[0][0].data)
     assert body["title"] == "Ransomware detected"
@@ -261,6 +288,7 @@ def test_create_incident(client):
 # ---------------------------------------------------------------------------
 # 8. Compliance
 # ---------------------------------------------------------------------------
+
 
 def test_compliance_scan_results(client):
     payload = [{"check_id": "CIS-1.1", "status": "pass"}]
@@ -278,7 +306,9 @@ def test_compliance_stats(client):
 
 def test_evidence_collect_all(client):
     payload = {"status": "queued", "collected": 5}
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.evidence_collect_all(org_id="acme")
     assert result["status"] == "queued"
     body = json.loads(mock_open.call_args[0][0].data)
@@ -289,9 +319,12 @@ def test_evidence_collect_all(client):
 # 9. Intelligence — GraphRAG & Copilot
 # ---------------------------------------------------------------------------
 
+
 def test_graph_query(client):
     payload = {"nodes": [{"id": "n1"}], "edges": [], "context": "threat context"}
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.graph_query("threat_context", org_id="acme", max_hops=3)
     assert "nodes" in result
     body = json.loads(mock_open.call_args[0][0].data)
@@ -315,7 +348,9 @@ def test_graph_health(client):
 
 def test_copilot_chat(client):
     payload = {"answer": "You have 3 critical incidents.", "confidence": 0.92}
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.copilot_chat("What are my top incidents?", org_id="acme")
     assert "answer" in result
     body = json.loads(mock_open.call_args[0][0].data)
@@ -334,6 +369,7 @@ def test_copilot_agents(client):
 # ---------------------------------------------------------------------------
 # 10. Risk
 # ---------------------------------------------------------------------------
+
 
 def test_risk_org_score(client):
     payload = {"score": 72, "grade": "C", "domains": {}}
@@ -373,6 +409,7 @@ def test_risk_overview_aggregates_calls(client):
 # 11. Security Posture
 # ---------------------------------------------------------------------------
 
+
 def test_posture_score(client):
     payload = {"score": 85, "grade": "B", "components": {}}
     with patch("urllib.request.urlopen", return_value=_mock_response(payload)):
@@ -381,8 +418,13 @@ def test_posture_score(client):
 
 
 def test_posture_history(client):
-    payload = [{"score": 80, "timestamp": "2026-04-15"}, {"score": 85, "timestamp": "2026-04-16"}]
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    payload = [
+        {"score": 80, "timestamp": "2026-04-15"},
+        {"score": 85, "timestamp": "2026-04-16"},
+    ]
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.posture_history(org_id="acme", limit=90)
     assert len(result) == 2
     url = mock_open.call_args[0][0].full_url
@@ -393,9 +435,12 @@ def test_posture_history(client):
 # 12. Vulnerability Intelligence
 # ---------------------------------------------------------------------------
 
+
 def test_vulnerabilities_with_severity_filter(client):
     payload = [{"cve_id": "CVE-2024-1234", "severity": "critical", "cvss": 9.8}]
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.vulnerabilities(org_id="acme", severity="critical")
     assert result[0]["cvss"] == 9.8
     url = mock_open.call_args[0][0].full_url
@@ -413,6 +458,7 @@ def test_vulnerability_stats(client):
 # 13. Supply Chain
 # ---------------------------------------------------------------------------
 
+
 def test_supply_chain_risks(client):
     payload = [{"risk_id": "sc-1", "severity": "high", "vendor": "lodash"}]
     with patch("urllib.request.urlopen", return_value=_mock_response(payload)):
@@ -423,6 +469,7 @@ def test_supply_chain_risks(client):
 # ---------------------------------------------------------------------------
 # 14. Attack Surface
 # ---------------------------------------------------------------------------
+
 
 def test_attack_surface_summary(client):
     payload = {"exposure_score": 42, "open_exposures": 17}
@@ -435,9 +482,12 @@ def test_attack_surface_summary(client):
 # 15. Assets
 # ---------------------------------------------------------------------------
 
+
 def test_assets_with_type_filter(client):
     payload = [{"asset_id": "srv-01", "type": "server"}]
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.assets(org_id="acme", asset_type="server")
     assert result[0]["type"] == "server"
     url = mock_open.call_args[0][0].full_url
@@ -447,6 +497,7 @@ def test_assets_with_type_filter(client):
 # ---------------------------------------------------------------------------
 # 16. KPI
 # ---------------------------------------------------------------------------
+
 
 def test_kpi_summary(client):
     payload = {"mttd_hours": 2.5, "mttr_hours": 8.0, "grade": "A"}
@@ -458,6 +509,7 @@ def test_kpi_summary(client):
 # ---------------------------------------------------------------------------
 # 17. Connectors
 # ---------------------------------------------------------------------------
+
 
 def test_connectors_health(client):
     payload = {"splunk": "ok", "jira": "degraded"}
@@ -477,9 +529,12 @@ def test_list_connectors(client):
 # 18. Threat Intelligence
 # ---------------------------------------------------------------------------
 
+
 def test_threat_indicators_with_type(client):
     payload = [{"indicator": "1.2.3.4", "ioc_type": "ip", "confidence": 0.9}]
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         result = client.threat_indicators(org_id="acme", ioc_type="ip")
     assert result[0]["ioc_type"] == "ip"
     url = mock_open.call_args[0][0].full_url
@@ -497,10 +552,13 @@ def test_threat_intel_stats(client):
 # 19. None params are excluded from query string
 # ---------------------------------------------------------------------------
 
+
 def test_none_params_excluded(client):
     """Params with None values must not appear in the query string."""
     payload = []
-    with patch("urllib.request.urlopen", return_value=_mock_response(payload)) as mock_open:
+    with patch(
+        "urllib.request.urlopen", return_value=_mock_response(payload)
+    ) as mock_open:
         client.alerts(org_id="acme", status=None)
     url = mock_open.call_args[0][0].full_url
     assert "status" not in url
@@ -510,6 +568,7 @@ def test_none_params_excluded(client):
 # ---------------------------------------------------------------------------
 # 20. Empty response body handled gracefully
 # ---------------------------------------------------------------------------
+
 
 def test_empty_response_body(client):
     mock_resp = MagicMock()

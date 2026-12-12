@@ -4,47 +4,24 @@ Each endpoint gets at least one happy-path call. We accept any response code
 in {200, 201, 404, 422, 501} as "the route is wired and the validation chain
 worked" — the deeper engine behaviour is exercised by per-engine unit tests.
 
-Auth: ``FIXOPS_MODE=demo`` is set so ``api_key_auth`` allows unauthenticated
-requests during the test boot, matching the Wave C/D test pattern.
+Use the suite's test headers and the normal router dependencies. Reloading a
+dependency module during collection invalidates other tests' FastAPI fixtures.
 """
 from __future__ import annotations
 
-import os
 import tempfile
 from pathlib import Path
 from typing import Iterator
 
 import pytest
-
-# Configure auth BEFORE auth_deps gets imported.
-# api_key_auth reads FIXOPS_API_TOKEN + FIXOPS_MODE at module-import time, so
-# we set a known token here and pass it as X-API-Key on every request below.
-os.environ.setdefault("FIXOPS_API_TOKEN", "wave-a-test-token")
-os.environ.setdefault("FIXOPS_MODE", "dev")
-
-from fastapi import FastAPI  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-
-# If auth_deps was already imported by another test file, force a reload so
-# the new env values take effect.  If it has NOT been imported yet (e.g. this
-# file is collected first in a broad scan), importlib.reload() would raise
-# ImportError because the module is not in sys.modules.  We guard with a
-# conditional: reload when cached, plain-import when not.
-import importlib  # noqa: E402
-import sys as _sys  # noqa: E402
-
-if "apps.api.auth_deps" in _sys.modules:
-    _auth_mod = _sys.modules["apps.api.auth_deps"]
-    importlib.reload(_auth_mod)
-else:
-    import apps.api.auth_deps as _auth_mod  # noqa: E402
-
-from apps.api.wave_a_code_intel_router import WAVE_A_ROUTERS  # noqa: E402
-
+from apps.api.wave_a_code_intel_router import WAVE_A_ROUTERS
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture(scope="module")
 def app() -> FastAPI:
@@ -56,8 +33,8 @@ def app() -> FastAPI:
 
 
 @pytest.fixture(scope="module")
-def client(app: FastAPI) -> TestClient:
-    return TestClient(app, headers={"X-API-Key": os.environ.get("FIXOPS_API_TOKEN", "wave-a-test-token")})
+def client(app: FastAPI, auth_headers: dict) -> TestClient:
+    return TestClient(app, headers=auth_headers)
 
 
 @pytest.fixture(scope="module")
@@ -72,9 +49,7 @@ def repo_dir() -> Iterator[str]:
         (root / "app" / "routers" / "users_router.py").write_text(
             "def list_users():\n    return []\n"
         )
-        (root / "domain" / "entities.py").write_text(
-            "class User:\n    pass\n"
-        )
+        (root / "domain" / "entities.py").write_text("class User:\n    pass\n")
         (root / "infra" / "db" / "postgres_client.py").write_text(
             "PG_DSN = 'postgres://localhost'\n"
         )
@@ -90,19 +65,20 @@ OK_CODES = {200, 201, 202, 204, 404, 422, 501}
 
 def _assert_wired(resp, expected_codes=OK_CODES):
     """Route is mounted and the auth/validation chain ran."""
-    assert resp.status_code in expected_codes, (
-        f"unexpected {resp.status_code}: {resp.text[:300]}"
-    )
+    assert (
+        resp.status_code in expected_codes
+    ), f"unexpected {resp.status_code}: {resp.text[:300]}"
     # Should always return JSON (even errors)
     if resp.status_code != 204:
-        assert resp.headers.get("content-type", "").startswith("application/json"), (
-            f"non-JSON body: {resp.text[:200]}"
-        )
+        assert resp.headers.get("content-type", "").startswith(
+            "application/json"
+        ), f"non-JSON body: {resp.text[:200]}"
 
 
 # ---------------------------------------------------------------------------
 # 1) graph/architecture-detect  +  graph/databases/{repo_id}
 # ---------------------------------------------------------------------------
+
 
 def test_architecture_detect_and_databases(client: TestClient, repo_dir: str):
     body = {
@@ -155,6 +131,7 @@ def test_graph_diff_with_pr(client: TestClient):
 # 2) DCA — parse-repo / entities / diff
 # ---------------------------------------------------------------------------
 
+
 def test_dca_parse_repo(client: TestClient, repo_dir: str):
     body = {"repo": repo_dir, "revision": "rev-A", "languages": ["python"]}
     resp = client.post("/api/v1/dca/parse-repo", json=body)
@@ -180,6 +157,7 @@ def test_dca_diff(client: TestClient, repo_dir: str):
 # ---------------------------------------------------------------------------
 # 3) Reachability
 # ---------------------------------------------------------------------------
+
 
 def test_reachability_callgraph_validation(client: TestClient):
     # Missing repo_path for python should 422
@@ -207,6 +185,7 @@ def test_reachability_proof_404(client: TestClient):
 # 4) Components
 # ---------------------------------------------------------------------------
 
+
 def test_components_match_by_abf(client: TestClient):
     resp = client.get(
         "/api/v1/components/match-by-abf?abf=" + ("a" * 64) + "&org_id=default",
@@ -225,6 +204,7 @@ def test_components_safe_upgrade(client: TestClient):
 # ---------------------------------------------------------------------------
 # 5) IDE
 # ---------------------------------------------------------------------------
+
 
 def test_ide_findings(client: TestClient):
     resp = client.get(
@@ -260,6 +240,7 @@ def test_ide_user_snapshot(client: TestClient):
 # 6) Runtime
 # ---------------------------------------------------------------------------
 
+
 def test_runtime_map_to_code_validation(client: TestClient):
     # No event_id, no stack/api/service — should 422
     resp = client.post("/api/v1/runtime/map-to-code", json={})
@@ -285,14 +266,19 @@ def test_runtime_traffic(client: TestClient):
 # Aggregate sanity
 # ---------------------------------------------------------------------------
 
+
 def test_total_endpoint_count(app: FastAPI):
     """Sanity: the router file should contribute exactly 19 endpoints.
 
     17 original (Wave A) + 2 final-cleanup endpoints
     (graph/affected-nodes, graph/diff/{baseline}/{current}).
     """
-    paths = {(getattr(r, "path", None), tuple(sorted(getattr(r, "methods", []) or [])))
-             for r in app.routes
-             if hasattr(r, "methods") and getattr(r, "path", "").startswith("/api/v1/")}
+    paths = {
+        (getattr(r, "path", None), tuple(sorted(getattr(r, "methods", []) or [])))
+        for r in app.routes
+        if hasattr(r, "methods") and getattr(r, "path", "").startswith("/api/v1/")
+    }
     # Drop non-API routes (e.g. root, docs) — already filtered above
-    assert len(paths) == 19, f"expected 19 endpoints, got {len(paths)}: {sorted(p[0] for p in paths)}"
+    assert (
+        len(paths) == 19
+    ), f"expected 19 endpoints, got {len(paths)}: {sorted(p[0] for p in paths)}"

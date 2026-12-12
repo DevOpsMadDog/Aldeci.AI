@@ -11,33 +11,18 @@ Covers:
 """
 from __future__ import annotations
 
-import os
-import tempfile
-
 import pytest
-
-# ---------------------------------------------------------------------------
-# Environment setup (must come before any app imports)
-# ---------------------------------------------------------------------------
-os.environ.setdefault("FIXOPS_MODE", "enterprise")
-os.environ.setdefault("FIXOPS_API_TOKEN", "test-token")
-os.environ.setdefault("FIXOPS_JWT_SECRET", "test-secret")
-os.environ.setdefault("FIXOPS_DISABLE_TELEMETRY", "1")
-os.environ.setdefault("FIXOPS_DISABLE_RATE_LIMIT", "1")
-
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from core.api_versioning import (
     APIVersion,
     APIVersionManager,
     DeprecationStatus,
     EndpointVersion,
-    VersionNegotiation,
     VersioningMiddleware,
+    VersionNegotiation,
     get_version_manager,
 )
-
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -45,8 +30,11 @@ from core.api_versioning import (
 
 
 @pytest.fixture()
-def tmp_db(tmp_path):
-    """Return a temporary SQLite database path."""
+def tmp_db(tmp_path, monkeypatch):
+    """Use a new manager per test and restore any pre-existing singleton."""
+    import core.api_versioning as versioning
+
+    monkeypatch.setattr(versioning, "_default_manager", None)
     return str(tmp_path / "test_versioning.db")
 
 
@@ -101,23 +89,18 @@ def app_with_middleware(tmp_db):
 @pytest.fixture()
 def router_client(tmp_db, monkeypatch):
     """TestClient for the versioning_router with an isolated DB."""
-    monkeypatch.setenv("FIXOPS_VERSIONING_DB", tmp_db)
+    from apps.api import versioning_router
 
-    # Reset module-level singleton so it picks up the monkeypatched env
-    import core.api_versioning as _av
-    _av._default_manager = None
-
-    from apps.api.versioning_router import router, _legacy_versions_router
-    import core.api_versioning as _av2
-    _av2._default_manager = None
-
+    # The router reads FIXOPS_VERSIONING_DB once, possibly before this fixture.
+    monkeypatch.setattr(versioning_router, "_DB_PATH", tmp_db)
     app = FastAPI()
-    app.include_router(router)
+    app.include_router(versioning_router.router)
     # The tests call the LEGACY /api/versions/* paths, which 308-redirect to /api/v1/versions/*
     # (the real, auth-gated router). Mount the legacy router too, override the v1 router's
     # api_key_auth, and follow redirects so the legacy→v1 hop resolves.
-    app.include_router(_legacy_versions_router)
+    app.include_router(versioning_router._legacy_versions_router)
     from apps.api.auth_deps import api_key_auth as _akauth
+
     app.dependency_overrides[_akauth] = lambda: True
     return TestClient(app, follow_redirects=True)
 
@@ -172,9 +155,7 @@ def test_endpoint_version_full():
 
 
 def test_version_negotiation_model():
-    vn = VersionNegotiation(
-        requested="v2", resolved=APIVersion.V2, method="header"
-    )
+    vn = VersionNegotiation(requested="v2", resolved=APIVersion.V2, method="header")
     assert vn.resolved == APIVersion.V2
     assert vn.method == "header"
 
@@ -289,22 +270,18 @@ def test_list_filter_by_version_and_status(populated_manager):
 
 def _make_mock_request(path: str, headers: dict | None = None):
     """Build a minimal Starlette Request mock for negotiate_version tests."""
-    from starlette.datastructures import Headers
-    from starlette.testclient import TestClient
-    from starlette.types import Receive, Scope, Send
-
     scope = {
         "type": "http",
         "method": "GET",
         "path": path,
         "query_string": b"",
         "headers": [
-            (k.lower().encode(), v.encode())
-            for k, v in (headers or {}).items()
+            (k.lower().encode(), v.encode()) for k, v in (headers or {}).items()
         ],
     }
     # Use starlette's Request directly — it only needs a scope dict
     from starlette.requests import Request as StarletteRequest
+
     return StarletteRequest(scope)
 
 
@@ -361,16 +338,12 @@ def test_get_migration_guide_with_stored_guide(populated_manager):
 
 def test_get_migration_guide_auto_generated(manager):
     manager.register_endpoint("/api/v1/alerts", APIVersion.V1)
-    guide = manager.get_migration_guide(
-        "/api/v1/alerts", APIVersion.V1, APIVersion.V2
-    )
+    guide = manager.get_migration_guide("/api/v1/alerts", APIVersion.V1, APIVersion.V2)
     assert "v2" in guide.lower()
 
 
 def test_get_migration_guide_missing_endpoint(manager):
-    guide = manager.get_migration_guide(
-        "/api/v1/ghost", APIVersion.V1, APIVersion.V2
-    )
+    guide = manager.get_migration_guide("/api/v1/ghost", APIVersion.V1, APIVersion.V2)
     assert "No version record" in guide or "register" in guide.lower()
 
 
@@ -467,6 +440,7 @@ def test_router_list_endpoints_empty(router_client):
 
 def test_router_list_endpoints_with_version_filter(router_client, tmp_db, monkeypatch):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/findings", APIVersion.V1)
     mgr.register_endpoint("/api/v2/findings", APIVersion.V2)
@@ -491,6 +465,7 @@ def test_router_deprecated_empty(router_client):
 
 def test_router_deprecated_returns_items(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/findings", APIVersion.V1)
     mgr.deprecate_endpoint("/api/v1/findings", APIVersion.V1)
@@ -511,6 +486,7 @@ def test_router_sunset_schedule_empty(router_client):
 
 def test_router_sunset_schedule_with_entries(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/old", APIVersion.V1)
     mgr.deprecate_endpoint("/api/v1/old", APIVersion.V1, sunset_date="2027-03-01")
@@ -524,6 +500,7 @@ def test_router_sunset_schedule_with_entries(router_client, tmp_db):
 
 def test_router_migration_guide_auto(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/alerts", APIVersion.V1)
 
@@ -539,6 +516,7 @@ def test_router_migration_guide_auto(router_client, tmp_db):
 
 def test_router_migration_guide_stored(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/findings", APIVersion.V1)
     mgr.deprecate_endpoint(
@@ -575,6 +553,7 @@ def test_router_stats(router_client):
 
 def test_router_stats_reflects_data(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/ep1", APIVersion.V1)
     mgr.register_endpoint("/api/v1/ep2", APIVersion.V1)
@@ -594,18 +573,12 @@ def test_router_stats_reflects_data(router_client, tmp_db):
 
 
 def test_get_version_manager_singleton(tmp_db):
-    import core.api_versioning as _av
-    _av._default_manager = None  # reset
-
     m1 = get_version_manager(db_path=tmp_db)
     m2 = get_version_manager(db_path=tmp_db)
     assert m1 is m2
 
 
 def test_get_version_manager_returns_instance(tmp_db):
-    import core.api_versioning as _av
-    _av._default_manager = None
-
     mgr = get_version_manager(db_path=tmp_db)
     assert isinstance(mgr, APIVersionManager)
 
@@ -662,6 +635,7 @@ def test_router_register_endpoint_persists_and_visible(router_client, tmp_db):
 
 def test_router_deprecate_endpoint(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/findings", APIVersion.V1)
 
@@ -696,6 +670,7 @@ def test_router_deprecate_nonexistent_inserts(router_client):
 
 def test_router_deprecate_shows_in_deprecated_list(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/old-reports", APIVersion.V1)
 
@@ -723,6 +698,7 @@ def test_router_deprecate_invalid_version(router_client):
 
 def test_router_deprecate_appears_in_sunset_schedule(router_client, tmp_db):
     import core.api_versioning as _av
+
     mgr = _av.get_version_manager(db_path=tmp_db)
     mgr.register_endpoint("/api/v1/scans", APIVersion.V1)
 

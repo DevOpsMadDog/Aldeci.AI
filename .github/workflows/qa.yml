@@ -79,7 +79,7 @@ jobs:
           # Run comprehensive tests covering all 300+ API endpoints, CLI commands, and UI tests
           pytest \
             tests/ \
-            -v --override-ini testpaths='' --timeout=10 \
+            -v --override-ini testpaths='' --timeout=10 --tb=native \
             --override-ini "addopts=--cov=apps --cov=core --cov=risk --cov=evidence --cov-report=term-missing --cov-report=xml:reports/coverage/coverage.xml --cov-fail-under=18" \
             --ignore=tests/sidecar/ \
             --ignore=tests/e2e/
