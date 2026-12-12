@@ -77,7 +77,9 @@ def test_a_token_deployment_still_authenticates(monkeypatch) -> None:
     assert ok.status_code == 200 and ok.json()["reached"] is True
 
 
-def test_a_tokenless_deployment_resolves_a_strategy_after_overlay_load(monkeypatch, tmp_path) -> None:
+def test_a_tokenless_deployment_resolves_a_strategy_after_overlay_load(
+    monkeypatch, tmp_path
+) -> None:
     """The other half: generating a token must also PUBLISH it.
 
     load_overlay generates an ephemeral token when the variable is unset, so a
@@ -127,4 +129,7 @@ def test_the_published_placeholder_tokens_are_refused(monkeypatch) -> None:
     env_example = (repo / ".env.example").read_text(encoding="utf-8")
     compose = (repo / "docker-compose.yml").read_text(encoding="utf-8")
     assert "fixops_ent_YOUR_TOKEN_HERE" in env_example
-    assert "aldeci-demo-token" in compose
+    # docker-compose.yml no longer ships a default token at all (the
+    # entrypoint generates one per install). The value stays on the refusal
+    # list for deployments created from older compose files.
+    assert "aldeci-demo-token" not in compose

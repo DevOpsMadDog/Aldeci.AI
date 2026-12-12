@@ -13,8 +13,8 @@ are expected to fail gracefully (the engine handles all exceptions internally).
 from __future__ import annotations
 
 import asyncio
-import pytest
 
+import pytest
 from core.intelligent_security_engine import (
     AttackPhase,
     AttackPlan,
@@ -27,7 +27,6 @@ from core.intelligent_security_engine import (
     _validate_mindsdb_identifier,
     get_engine,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -59,7 +58,7 @@ def _minimal_intel(cve_ids=None) -> ThreatIntelligence:
 
 def run(coro):
     """Run a coroutine synchronously."""
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 # ---------------------------------------------------------------------------
@@ -259,8 +258,14 @@ def test_gather_intelligence_sets_analyzing_state_then_reverts():
     # After gather_intelligence completes, state transitions away from ANALYZING
     run(eng.gather_intelligence("target.example.com", ["CVE-2024-9999"]))
     # State may be ANALYZING or back to whatever caller left it — just verify no crash
-    assert eng.state in (EngineState.ANALYZING, EngineState.IDLE, EngineState.PLANNING,
-                         EngineState.EXECUTING, EngineState.VALIDATING, EngineState.REPORTING)
+    assert eng.state in (
+        EngineState.ANALYZING,
+        EngineState.IDLE,
+        EngineState.PLANNING,
+        EngineState.EXECUTING,
+        EngineState.VALIDATING,
+        EngineState.REPORTING,
+    )
 
 
 def test_gather_intelligence_empty_cves():
@@ -314,6 +319,7 @@ def test_generate_attack_plan_success_probability_range():
 
 def test_execute_plan_dry_run_returns_execution_result():
     from core.intelligent_security_engine import ExecutionResult
+
     eng = _offline_engine()
     intel = _minimal_intel()
     plan = run(eng.generate_attack_plan("target", intel))

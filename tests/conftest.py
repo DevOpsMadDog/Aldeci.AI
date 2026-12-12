@@ -179,11 +179,50 @@ if "FIXOPS_DISABLE_RATE_LIMIT" not in os.environ:
     os.environ["FIXOPS_DISABLE_RATE_LIMIT"] = "1"
 
 # Shared API token for tests - uses env var or default
-API_TOKEN = os.getenv("FIXOPS_API_TOKEN", "aVFf3-1e7EmlXzx37Y8jaCx--yzpd4OJroyIdgXH-vFiylmaN0FDl2vIOAfBA_Oh")
+API_TOKEN = os.getenv(
+    "FIXOPS_API_TOKEN",
+    "aVFf3-1e7EmlXzx37Y8jaCx--yzpd4OJroyIdgXH-vFiylmaN0FDl2vIOAfBA_Oh",
+)
 
 # Ensure API token is set in environment
 if "FIXOPS_API_TOKEN" not in os.environ:
     os.environ["FIXOPS_API_TOKEN"] = API_TOKEN
+
+
+_AUTH_DEPS_SNAPSHOT: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_auth_state(monkeypatch):
+    """Keep auth state from leaking between tests in the same xdist worker.
+
+    Two kinds of leak made tests pass or fail depending on worker order:
+
+    * Modules that assign ``os.environ["FIXOPS_API_TOKEN"]`` at import time
+      leave a different token behind, so the shared ``API_TOKEN`` header is
+      rejected later. The shared token is appended (not replacing any token
+      the test set itself), and monkeypatch restores the variable afterwards.
+    * Tests that ``importlib.reload(apps.api.auth_deps)`` rebind
+      ``api_key_auth`` to a new function. Routers imported earlier still
+      depend on the original, so a later ``dependency_overrides[api_key_auth]``
+      targets the wrong object. The module namespace is restored after any
+      test that reloaded it.
+    """
+    current = os.environ.get("FIXOPS_API_TOKEN", "")
+    tokens = [t.strip() for t in current.split(",") if t.strip()]
+    if API_TOKEN not in tokens:
+        monkeypatch.setenv("FIXOPS_API_TOKEN", ",".join(tokens + [API_TOKEN]))
+
+    mod = sys.modules.get("apps.api.auth_deps")
+    if mod is not None and not _AUTH_DEPS_SNAPSHOT:
+        _AUTH_DEPS_SNAPSHOT["module"] = mod
+        _AUTH_DEPS_SNAPSHOT["namespace"] = dict(vars(mod))
+    yield
+    snap_mod = _AUTH_DEPS_SNAPSHOT.get("module")
+    if snap_mod is not None and sys.modules.get("apps.api.auth_deps") is snap_mod:
+        namespace = _AUTH_DEPS_SNAPSHOT["namespace"]
+        if vars(snap_mod).get("api_key_auth") is not namespace.get("api_key_auth"):
+            vars(snap_mod).update(namespace)
 
 
 @pytest.fixture(scope="session")
@@ -333,6 +372,7 @@ if enterprise_src.exists():
 # Shared minimal-app fixture for router-scoped tests
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="module")
 def health_router_client():
     """Minimal FastAPI app with only the health router mounted.
@@ -340,9 +380,9 @@ def health_router_client():
     Shared by test_health_aggregator and test_prometheus_metrics to avoid
     the full create_app() startup cost (which can exceed the 10 s timeout).
     """
+    from apps.api.health import router as health_router
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from apps.api.health import router as health_router
 
     app = FastAPI()
     app.include_router(health_router)
