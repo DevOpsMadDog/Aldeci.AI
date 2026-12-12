@@ -123,6 +123,14 @@ trap 'exit 143' TERM HUP
 id=$("${stack[@]}" ps -q aldeci)
 [[ -n $id && $id != *$'\n'* ]] || { echo 'Expected one ALDECI container.' >&2; exit 1; }
 if [[ $mode == --restore ]]; then
+    # Compose may abbreviate IDs; compare only a resolved full container ID
+    # with the volume writer list from docker ps --no-trunc.
+    [[ $id =~ ^[0-9a-f]{12,64}$ ]] || fail 'Invalid recovery container identifier.'
+    full_id=$(docker inspect --type container --format '{{.Id}}' "$id") ||
+        fail 'Cannot resolve the recovery container identifier.'
+    [[ $full_id =~ ^[0-9a-f]{64}$ && $full_id == "$id"* ]] ||
+        fail 'Unexpected recovery container identifier.'
+    id=$full_id
     check_writers "$id"
     actual=$(docker inspect --format '{{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{if or .HostConfig.PublishAllPorts .HostConfig.PortBindings}}published{{else}}private{{end}}' "$id")
     [[ $actual == "$image_id $project private" ]] || fail 'Unexpected restore image, project or published ports.'

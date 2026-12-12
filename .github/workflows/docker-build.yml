@@ -438,8 +438,15 @@ jobs:
           cd "$RUNNER_TEMP/transfer"
           python3 "$GITHUB_WORKSPACE/deploy/onprem/package_release.py" verify aldeci-onprem.tar --sha256 "$APPROVED_SHA256" | cmp aldeci-receipt.json -
           tar --no-same-owner -xf aldeci-onprem.tar
-          if docker image inspect "$ALDECI_IMAGE" >/dev/null 2>&1; then exit 1; fi
+          existing=$(docker image ls --all --quiet "${ALDECI_IMAGE:?approved image required}") || exit 1
+          if [ -n "$existing" ]; then
+            echo "Image tag already exists; refusing to replace it." >&2
+            exit 1
+          fi
           docker image load -i image.tar
+          docker image save -o "$RUNNER_TEMP/reloaded.tar" "$ALDECI_IMAGE"
+          python3 onprem/package_release.py check-image "$RUNNER_TEMP/reloaded.tar" --receipt aldeci-receipt.json | cmp aldeci-receipt.json -
+          rm "$RUNNER_TEMP/reloaded.tar"
           cd onprem
           export FIXOPS_API_TOKEN=$(openssl rand -hex 32)
           export FIXOPS_JWT_SECRET=$(openssl rand -hex 48)

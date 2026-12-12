@@ -3,7 +3,9 @@
 import importlib.util
 import io
 import json
+import signal
 import subprocess
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from email.message import Message
@@ -61,7 +63,7 @@ class HealthReportTest(unittest.TestCase):
             self.assertEqual(set(kwargs["env"]), {"PATH"})
             self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
             self.assertTrue(kwargs["check"])
-            self.assertEqual(kwargs["timeout"], 5)
+            self.assertEqual(kwargs["timeout"], report.TIMEOUT)
             if command[3] == "ps":
                 self.assertIn(f"label=com.docker.compose.project={project}", command)
                 self.assertIn("status=running", command)
@@ -106,7 +108,8 @@ class HealthReportTest(unittest.TestCase):
         ):
             status = report.main()
         self.assertEqual(
-            connect.call_args_list, [call("127.0.0.1", 8000, timeout=5)] * 2
+            connect.call_args_list,
+            [call("127.0.0.1", 8000, timeout=report.TIMEOUT)] * 2,
         )
         for conn, path in ((api, "/health"), (ui, "/")):
             conn.request.assert_called_once_with("GET", path)
@@ -117,6 +120,7 @@ class HealthReportTest(unittest.TestCase):
         self.assertEqual(status, int(bool(failed)))
 
     def test_healthy_and_only_allowlisted_booleans(self):
+        self.assertEqual(report.TIMEOUT, 5)
         self.run_report()
 
     def test_restore_uses_matching_project_network_and_volume(self):
@@ -177,6 +181,41 @@ class HealthReportTest(unittest.TestCase):
         ui.getresponse.side_effect = TimeoutError("private details")
         self.run_report(api=api, ui=ui, failed={"app_live", "ui_shell"})
         api.getresponse.return_value.__enter__.return_value.read.assert_not_called()
+
+    def test_slow_headers_or_body_cannot_extend_request_deadline(self):
+        def trickle(value):
+            # Each individual pause is shorter than the socket timeout.
+            # Keep even a regression finite without contacting a server.
+            for _ in range(100):
+                time.sleep(0.01)
+            return value
+
+        previous = signal.getsignal(signal.SIGALRM)
+        for phase in ("headers", "body"):
+            api = endpoint(HEALTH, "application/json")
+            response = api.getresponse.return_value
+            if phase == "headers":
+                api.getresponse.side_effect = lambda: trickle(response)
+            else:
+                body = response.__enter__.return_value.read
+                body.side_effect = lambda size: trickle(HEALTH)
+            with self.subTest(phase=phase), patch.object(report, "TIMEOUT", 0.1):
+                started = time.monotonic()
+                self.run_report(api=api, failed={"app_live"})
+                self.assertLess(time.monotonic() - started, 0.8)
+                self.assertIs(signal.getsignal(signal.SIGALRM), previous)
+
+    def test_request_and_body_share_one_budget(self):
+        ui = endpoint(SHELL, "text/html")
+        ui.request.side_effect = lambda *args: time.sleep(0.06)
+
+        def slow_read(size):
+            time.sleep(0.06)
+            return SHELL
+
+        ui.getresponse.return_value.__enter__.return_value.read.side_effect = slow_read
+        with patch.object(report, "TIMEOUT", 0.1):
+            self.run_report(ui=ui, failed={"ui_shell"})
 
     def test_does_not_accept_destinations_or_echo_arguments(self):
         for args in (

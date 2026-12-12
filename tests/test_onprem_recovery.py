@@ -134,6 +134,29 @@ class RecoveryTest(unittest.TestCase):
         error = self.drill("children", "1", success=False)
         self.assertIn("foreign key violations", error)
 
+    def test_drill_requires_business_tables_not_search_index_storage(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            try:
+                db.execute("CREATE VIRTUAL TABLE docs USING fts5(content)")
+            except sqlite3.OperationalError as exc:
+                if "no such module: fts5" in str(exc):
+                    self.skipTest("SQLite lacks FTS5")
+                raise
+            db.execute("CREATE TABLE regular_data (id INTEGER PRIMARY KEY)")
+            db.execute("INSERT INTO docs VALUES ('document')")
+            db.commit()
+            (n,) = db.execute("SELECT count(*) FROM docs_data").fetchone()
+        self.cli("backup", self.source, self.snapshot)
+        self.drill("regular_data", "0", "--expect-rows", "events", "1")
+        for table, count in (
+            ("docs_data", str(n)),
+            ("docs", "1"),
+            ("sqlite_schema", "0"),
+        ):
+            with self.subTest(table=table):
+                error = self.drill(table, count, "--json", success=False)
+                self.assertIn("missing ordinary table", error)
+
     def test_drill_requires_valid_snapshot_and_checksum(self):
         self.cli("backup", self.source, self.snapshot)
         self.checksum.write_text("0" * 64 + "\n")

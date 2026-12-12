@@ -20,10 +20,11 @@ does not certify security, ownership, remediation or inventory coverage.
    process failure or any unexpected result. Set a job timeout that covers
    both the reader and the gate.
 
-From the repository root, with the job's stdin connected to the response:
+From the verified offline kit's `onprem/` directory (or `deploy/onprem/`
+in a source checkout), with the job's stdin connected to the response:
 
 ```sh
-python3 -I -S deploy/onprem/handoff_gate.py --max-age-seconds 120 \
+python3 -I -S handoff_gate.py --max-age-seconds 120 \
   --proposal-digest "${APPROVED_DIGEST:?set the approved proposal digest}"
 ```
 
@@ -45,10 +46,12 @@ Keep the transfer inside a trusted job and fetch again for each handoff.
 
 For operator sign-off, record `policy.version`, `policy.proposal_digest`
 and `policy.reviewed_at` alongside the separate named approval record.
-Compare `approved_snapshot` with `current.snapshot`: a changed snapshot
-indicates new inputs, not automatically a failed rule. A fresh gate result
-still depends on current gaps and a nonempty inventory. Do not infer a
-reviewer's identity or a signature from the handoff JSON.
+Compare `approved_snapshot` with `current.snapshot`. A snapshot hash can
+change without a data edit: as time passes, an observation can cross the
+policy's age limit and change from current to stale. A different hash alone
+does not mean a rule failed. The gate checks current gaps and requires a
+nonempty inventory. Do not infer a reviewer's identity or a signature from
+the handoff JSON.
 
 ## Interpret the result
 
@@ -77,12 +80,17 @@ The gate cannot recompute snapshots from aggregates or verify the ledger.
 
 ## Offline smoke test
 
-This synthetic example should print `not_evaluated` with
+Run this check in the installed kit's `onprem/` directory. The example
+uses synthetic input and should print `not_evaluated` with
 `no_approved_policy` and exit 2. It requires no running server.
 
 ```sh
 printf '%s\n' '{"schema":"aldeci.handoff.v1","scope":"tenant_open_findings","status":"not_evaluated","reason":"no_approved_policy"}' |
-  python3 -I -S deploy/onprem/handoff_gate.py
+  python3 -I -S handoff_gate.py
 ```
 
-Run the full synthetic checks with `python3 -I -S tests/test_handoff_gate.py`.
+## Source checkout only
+
+The offline release tar does not include the `tests/` directory. To run the
+full synthetic suite on a build host, run `python3 -I -S tests/test_handoff_gate.py`
+from the repository root.

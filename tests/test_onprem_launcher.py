@@ -10,6 +10,7 @@ from pathlib import Path
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "deploy/onprem/serve-local.sh"
 TARGET = "aldeci-restore-run001_state"
+CONTAINER = "0123456789abcdef" * 4
 
 DOCKER = """
 echo "$*" >> "$CALLS"
@@ -96,6 +97,7 @@ class FirstLoginFailure(unittest.TestCase):
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertIn("core.first_admin 172.19.0.1", calls)
         self.assertEqual(calls.count(" stop aldeci"), 1)
+        self.assertLess(calls.index(" up -d "), calls.index(" stop aldeci"))
         self.assertNotIn(" down", calls)
         self.assertNotIn("volume rm", calls)
         self.assertIn("without --first-login", result.stderr)
@@ -131,13 +133,24 @@ case "$*" in
     "image inspect"*".Id"*) echo "$IMAGE" ;;
     *" config --quiet") ;;
     *" config --format json") /bin/cat "$base/config" ;;
-    *" ps -q aldeci") if [[ -f $base/up || $SCENARIO == existing ]]; then echo active; fi ;;
+    *" ps -q aldeci")
+        if [[ -f $base/up || $SCENARIO == existing ]]; then
+            if [[ $SCENARIO == full ]]; then echo "$CID"; else echo "${CID:0:12}"; fi
+        fi ;;
+    "inspect --type container --format {{.Id}} "*)
+        case $SCENARIO in
+            lookup) exit 1 ;;
+            truncated) echo "${CID:0:12}" ;;
+            unrelated) echo "f${CID:1}" ;;
+            ambiguous) echo "$CID"; echo "$CID" ;;
+            *) echo "$CID" ;;
+        esac ;;
     "ps "*"volume=aldeci-onprem_state") if [[ $SCENARIO == original ]]; then echo source; fi ;;
     "ps "*"project=aldeci-onprem") if [[ $SCENARIO == project ]]; then echo busy; fi ;;
     "ps "*"volume=aldeci-restore-run001_state")
         if [[ $SCENARIO == writer ]]; then echo busy; fi
         if [[ -f $base/up ]]; then
-            echo active
+            echo "$CID"
             if [[ $SCENARIO == concurrent ]]; then echo more; fi
         fi ;;
     "volume inspect"*"org.aldeci.restore"*"aldeci-restore-run001_state")
@@ -227,6 +240,7 @@ class RestoredLaunch(unittest.TestCase):
                     "FIXOPS_API_TOKEN": "t" * 40,
                     "FIXOPS_JWT_SECRET": "s" * 40,
                     "IMAGE": "sha256:" + "f" * 64,
+                    "CID": CONTAINER,
                     "NONCE": nonce,
                     "SCENARIO": scenario,
                     **overrides,
@@ -251,9 +265,21 @@ class RestoredLaunch(unittest.TestCase):
             "-p aldeci-restore-run001 -f compose.yml -f restore.compose.yml up", trace
         )
         self.assertLess(trace.index("marker"), trace.index(" up "))
+        self.assertIn(
+            "inspect --type container --format {{.Id}} " + CONTAINER[:12] + "\n", trace
+        )
+        self.assertIn("{{end}} " + CONTAINER + "\n", trace)
         self.assertIn("listener TCP4-LISTEN:8000,bind=127.0.0.1", trace)
         self.assertIn("TCP4:172.19.0.2:8000", trace)
         self.assertNotIn(" stop ", trace)
+
+    def test_full_compose_id_is_also_accepted(self):
+        result, trace = self.launch("full")
+        self.assertEqual(result.returncode, 0, result.stderr + trace)
+        self.assertIn(
+            "inspect --type container --format {{.Id}} " + CONTAINER + "\n", trace
+        )
+        self.assertIn("ALDECI is ready", result.stdout)
 
     def test_invalid_project_and_remote_engine_never_contact_docker(self):
         for override in (
@@ -294,6 +320,10 @@ class RestoredLaunch(unittest.TestCase):
 
     def test_wrong_runtime_stops_new_service_before_connecting(self):
         for scenario in (
+            "lookup",
+            "truncated",
+            "unrelated",
+            "ambiguous",
             "mounts",
             "alias",
             "external",
@@ -304,7 +334,9 @@ class RestoredLaunch(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 result, trace = self.launch(scenario)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(" stop aldeci", trace)
+                self.assertEqual(trace.count(" up -d "), 1)
+                self.assertEqual(trace.count(" stop aldeci"), 1)
+                self.assertLess(trace.index(" up -d "), trace.index(" stop aldeci"))
                 self.assertNotIn("curl ", trace)
                 self.assertNotIn("listener", trace)
 

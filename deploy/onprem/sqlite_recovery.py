@@ -125,17 +125,23 @@ def drill(snapshot: Path, work_dir: Path, expect_rows: list[list[str]]) -> str:
         with closing(sqlite3.connect(uri, uri=True)) as db:
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise ValueError("restored database has foreign key violations")
+            # sqlite_master also lists FTS shadow storage as rooted tables.
+            # Only table_list distinguishes those from ordinary user tables.
+            catalog = db.execute("PRAGMA main.table_list")
+            if catalog.description is None:
+                raise ValueError("restore drills require SQLite 3.37.0 or newer")
+            ordinary = {
+                name
+                for schema, name, kind, *_ in catalog
+                if schema == "main"
+                and kind == "table"
+                and not name.lower().startswith("sqlite_")
+            }
             for name, count in counts.items():
-                # Require an ordinary table, not a view or virtual table.
-                table = db.execute(
-                    "SELECT name FROM main.sqlite_master "
-                    "WHERE type='table' AND rootpage > 0 AND name=?",
-                    (name,),
-                ).fetchone()
-                if not table:
+                if name not in ordinary:
                     raise ValueError(f"missing ordinary table: {name!r}")
                 # SQLite placeholders bind values, not identifiers.
-                quoted = table[0].replace('"', '""')
+                quoted = name.replace('"', '""')
                 query = f'SELECT count(*) FROM main."{quoted}"'
                 (actual,) = db.execute(query).fetchone()
                 if actual != count:

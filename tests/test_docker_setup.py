@@ -274,7 +274,8 @@ class TestSeedDemoData:
         for tool, body in {
             "ss": "if [[ $BUSY == yes ]]; then echo busy; fi",
             "socat": "exit 1",
-            "curl": "exit 1",
+            # Fail the bridge probe or let it pass and exercise listener exit.
+            "curl": '[[ $FAIL_AT == listener && $* == *"192.0.2.1:8000/health"* ]]',
             "docker": """
 echo "$*" >> "$CALLS"
 case "$*" in
@@ -291,8 +292,14 @@ esac
             command = tmp_path / tool
             command.write_text("#!/bin/bash\n" + body + "\n")
             command.chmod(0o700)
-        for number, (busy, existing) in enumerate(
-            [("yes", "no"), ("no", "yes"), ("no", "no")]
+        for number, (failure, existing) in enumerate(
+            [
+                ("port", "no"),
+                ("bridge", "yes"),
+                ("bridge", "no"),
+                ("listener", "yes"),
+                ("listener", "no"),
+            ]
         ):
             calls = tmp_path / f"calls-{number}"
             result = subprocess.run(
@@ -305,7 +312,8 @@ esac
                     "FIXOPS_JWT_SECRET": "b" * 40,
                     "CALLS": str(calls),
                     "STARTED": str(tmp_path / f"started-{number}"),
-                    "BUSY": busy,
+                    "BUSY": "yes" if failure == "port" else "no",
+                    "FAIL_AT": failure,
                     "EXISTING": existing,
                 },
                 capture_output=True,
@@ -315,13 +323,15 @@ esac
             assert result.returncode != 0
             assert "preflight passed" in result.stdout
             log = calls.read_text()
-            assert (" up -d " in log) == (busy == "no")
-            assert (" stop aldeci" in log) == (busy == existing == "no")
+            assert (" up -d " in log) == (failure != "port")
+            assert (" stop aldeci" in log) == (failure != "port" and existing == "no")
             assert " down" not in log
-            expected = (
-                "port 8000 is in use" if busy == "yes" else "bridge is unreachable"
-            )
-            assert expected in result.stderr
+            expected = {
+                "port": "port 8000 is in use",
+                "bridge": "bridge is unreachable",
+                "listener": "local listener exited",
+            }
+            assert expected[failure] in result.stderr
 
     def test_production_image_starts_api_only(self):
         dockerfile = _read(REPO_ROOT / "Dockerfile")

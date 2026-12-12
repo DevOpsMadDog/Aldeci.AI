@@ -57,7 +57,11 @@ lowercase hex digest from the independent approved receipt. Do **not**
 derive the expected digest from the file you just received.
 
 ```sh
-python3 /trusted/package_release.py verify "$RELEASE" --sha256 "$APPROVED_SHA256"
+set -eu
+verified=$(python3 /trusted/package_release.py verify "$RELEASE" --sha256 "$APPROVED_SHA256")
+printf '%s\n' "$verified"
+ALDECI_IMAGE=$(printf '%s\n' "$verified" | python3 -c 'import json,sys; print(json.load(sys.stdin)["image"]["reference"])')
+export ALDECI_IMAGE
 ```
 
 Require exit zero and compare the printed revision, image reference, ID and
@@ -71,10 +75,11 @@ including `health_report.py`, `volume_recovery.sh`, `restore.compose.yml`,
 It does not copy extra files, hidden files, databases or runtime configuration
 from the operator directory.
 
-In a private location with enough free space, use a new installation directory
-and keep the verified archive unchanged. Set `ALDECI_IMAGE` to the exact
-approved reference. Check that the tag is unused before loading; Docker can
-reassign an existing tag.
+Continue in the same shell with the verified `ALDECI_IMAGE` reference.
+Use a private location with enough free space and keep the verified archive
+unchanged. The check below stops if Docker cannot list images or the tag is
+in use. Keep other image writers stopped between the check and load because
+Docker can reassign an existing tag.
 
 ```sh
 set -eu
@@ -82,6 +87,11 @@ install_dir=$(mktemp -d "$HOME/aldeci-install.XXXXXXXX")
 tar --no-same-owner -xf "$RELEASE" -C "$install_dir"
 cd "$install_dir/onprem"
 export ALDECI_IMAGE_ARCHIVE="$install_dir/image.tar"
+existing=$(docker image ls --all --quiet "${ALDECI_IMAGE:?approved image required}") || exit 1
+if [ -n "$existing" ]; then
+  echo "Image tag already exists; refusing to replace it." >&2
+  exit 1
+fi
 docker image load -i "$ALDECI_IMAGE_ARCHIVE"
 docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$ALDECI_IMAGE"
 ```

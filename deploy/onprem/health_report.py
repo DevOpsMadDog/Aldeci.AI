@@ -3,8 +3,11 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException
 
 TIMEOUT = 5
@@ -89,19 +92,44 @@ def engine_checks(project):
     return checks
 
 
+@contextmanager
+def request_deadline():
+    """Bound the entire request, not just individual socket waits.
+
+    This standalone Linux CLI runs on the main thread. A real-time alarm
+    also interrupts http.client while it is reading headers or chunk framing.
+    """
+
+    def expired(signum, frame):
+        raise TimeoutError
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    started = time.monotonic()
+    remaining, interval = signal.setitimer(signal.ITIMER_REAL, TIMEOUT)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        if remaining:
+            remaining -= time.monotonic() - started
+            signal.setitimer(signal.ITIMER_REAL, max(remaining, 0.000001), interval)
+
+
 def fetch(path, media_type):
     # HTTPConnection makes a direct request and never follows redirects.
     connection = HTTPConnection("127.0.0.1", 8000, timeout=TIMEOUT)
     try:
-        connection.request("GET", path)
-        with connection.getresponse() as response:
-            if (
-                response.status != 200
-                or response.headers.get_content_type() != media_type
-            ):
-                return b""
-            body = response.read(BODY_LIMIT + 1)
-            return body if len(body) <= BODY_LIMIT else b""
+        with request_deadline():
+            connection.request("GET", path)
+            with connection.getresponse() as response:
+                if (
+                    response.status != 200
+                    or response.headers.get_content_type() != media_type
+                ):
+                    return b""
+                body = response.read(BODY_LIMIT + 1)
+                return body if len(body) <= BODY_LIMIT else b""
     except (OSError, HTTPException, ValueError):
         return b""
     finally:

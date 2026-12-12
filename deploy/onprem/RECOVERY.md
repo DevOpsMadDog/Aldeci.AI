@@ -13,9 +13,12 @@ python3 retention.py --archive-bytes "$MAX_BACKUP_BYTES" --daily 7 --weekly 4 \
   --monthly 12 --budget-bytes "$ARCHIVE_BUDGET_BYTES"
 ```
 
+Each of the five inputs must be an integer from 0 through 9223372036854775807.
+The archive size must be positive and at least one copy must be retained.
+Invalid input prints `{"status":"invalid"}` and exits 2.
+
 Exit 0 means the supplied budget covers all requested full copies plus two
-archive-sized working copies. Exit 1 reports a shortfall and 2 means invalid
-input, including a policy retaining no backups. No compression, deduplication
+archive-sized working copies. Exit 1 reports a shortfall. No compression, deduplication
 or rotation overlap savings are assumed. This calculation cannot inspect
 available space or allocate storage. Check each filesystem separately and
 reserve additional space for the live volume, restored database, Docker
@@ -154,6 +157,9 @@ pause writers while recording the counts and taking the snapshot. Do not use
 today's live counts for a historical backup. The names and counts here are
 examples only; use the tables actually present in the selected database.
 Count the entire table, not just a tenant or the open records in the console.
+The drill requires SQLite 3.37.0 or newer on the recovery host to identify
+ordinary tables. Views, virtual tables, internal SQLite tables and shadow
+tables used for search indexes cannot serve as evidence of restored records.
 
 ```sh
 python3 sqlite_recovery.py drill /backups/run-001.db \
@@ -200,8 +206,9 @@ leave a temporary directory or an unmatched checksum. Preserve the originals,
 investigate the failure and retry with a fresh destination. Never delete live
 journals to force a restore.
 
-From the repository root on the build host, run the synthetic recovery tests
-without application dependencies:
+The offline release tar does not include the synthetic recovery tests.
+Run them from the repository root on the build host without application
+dependencies:
 
 ```sh
 python3 tests/test_onprem_recovery.py -v

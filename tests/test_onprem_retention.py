@@ -51,6 +51,24 @@ class Retention(unittest.TestCase):
         ):
             self.assertEqual(self.run_cli(invalid), (2, {"status": "invalid"}))
 
+    def test_input_limits(self):
+        limit = 2**63 - 1
+        fields = ("archive-bytes", "daily", "weekly", "monthly", "budget-bytes")
+        args = " ".join(f"--{field} {limit}" for field in fields)
+        code, report = self.run_cli(args)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["required_bytes"], limit * (3 * limit + 2))
+        for field in fields:
+            with self.subTest(field=field):
+                invalid = args.replace(f"--{field} {limit}", f"--{field} {limit + 1}")
+                self.assertEqual(self.run_cli(invalid), (2, {"status": "invalid"}))
+
+    def test_oversized_product_is_invalid_not_a_serialization_error(self):
+        # Each operand fits Python's default 4300-digit limit, their product does not.
+        large = "9" * 3000
+        args = f"--archive-bytes {large} --daily {large} --weekly 0 --monthly 0 --budget-bytes 1"
+        self.assertEqual(self.run_cli(args), (2, {"status": "invalid"}))
+
 
 if __name__ == "__main__":
     unittest.main()

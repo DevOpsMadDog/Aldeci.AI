@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy/onprem/site_acceptance.py"
@@ -130,7 +130,8 @@ class SiteAcceptanceTest(unittest.TestCase):
         self.check(self.completed(), digest="b" * 64)
 
     def test_owner_evidence_date_and_status_validation(self):
-        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        # The CLI runs in separate processes, potentially across local midnight.
+        future_date = date.max.isoformat()
         for key, bad_values in {
             "status": [True, "PASS", "approved", None, []],
             "owner": [12, " ", "TBD", "user@example", "x" * 49],
@@ -148,7 +149,7 @@ class SiteAcceptanceTest(unittest.TestCase):
                 "20240120",
                 "2024-1-01",
                 "2024-01-01T00:00:00",
-                tomorrow,
+                future_date,
             ],
         }.items():
             for bad in bad_values:
@@ -161,7 +162,7 @@ class SiteAcceptanceTest(unittest.TestCase):
                 doc = self.completed()
                 doc["checks"][0].update(status=status, **{key: ""})
                 self.check(doc)
-        self.blank["checks"][0]["date"] = tomorrow
+        self.blank["checks"][0]["date"] = future_date
         self.check(self.blank)
 
     def test_invalid_files_and_arguments_do_not_log_input(self):
