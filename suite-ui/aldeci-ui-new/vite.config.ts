@@ -81,7 +81,10 @@ export default defineConfig({
       // Match only real API paths ("/api/v1/..."). A bare "/api" prefix also
       // swallows SPA routes that merely start with "api" (e.g. "/api-security",
       // "/api-discovery"), proxying them to the backend and breaking them in dev.
-      "^/api/": { target: "http://localhost:8000", changeOrigin: true },
+      "^/api/": {
+        target: process.env.ALDECI_LEGACY_FIXTURE === "1" ? "http://127.0.0.1:18080" : "http://localhost:8000",
+        changeOrigin: true,
+      },
     },
   },
 });

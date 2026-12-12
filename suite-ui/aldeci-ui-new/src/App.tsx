@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import LoginPage from "@/pages/auth/LoginPage";
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, Link } from "react-router-dom";
 import { WorkspaceLayout } from "@/components/layout/WorkspaceLayout";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { PageSkeleton } from "@/components/shared/PageSkeleton";
@@ -499,6 +499,23 @@ const ApiReferencePage = lazy(() => import("@/pages/ApiReferencePage"));
 // ChangelogPage — Public changelog (Multica #4141)
 const ChangelogPage = lazy(() => import("@/pages/ChangelogPage"));
 
+// Keep retired privileged bookmarks out of the public fallback. The API is
+// still responsible for authorization; route guards only govern navigation.
+function Restricted({ children, adminOnly = false }: { children: React.ReactNode; adminOnly?: boolean }) {
+  return (
+    <RequireRole
+      roles={adminOnly ? ["admin"] : ["admin", "security_analyst"]}
+      fallback={
+        <section className="mx-auto max-w-lg p-8" aria-labelledby="denied-title">
+          <h1 className="text-2xl font-semibold" id="denied-title">Access denied</h1>
+          <p className="my-4">Your role does not include this page. Contact your administrator if you need access.</p>
+          <Link className="underline" to="/executive">Return to dashboard</Link>
+        </section>
+      }
+    >{children}</RequireRole>
+  );
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -535,6 +552,9 @@ export default function App() {
 
           {/* Protected workspace */}
           <Route element={<RequireAuth><WorkspaceLayout /></RequireAuth>}>
+            <Route path="/validate/*" element={<Restricted><NotFound /></Restricted>} />
+            <Route path="/settings/users" element={<Restricted adminOnly><Navigate to="/admin/users" replace /></Restricted>} />
+            <Route path="/settings/teams/*" element={<Restricted adminOnly><NotFound /></Restricted>} />
             {/* Root index — redirect / to the default executive landing */}
             <Route index element={<Navigate to="/executive" replace />} />
 
@@ -652,7 +672,7 @@ export default function App() {
             {/* AI Copilot & AI Engine */}
             <Route path="/ai" element={<CopilotDashboard />} />
             {/* /ai/* → Brain hero (Phase 3 P0 consolidation, 90-day redirects) */}
-            <Route path="/ai/brain" element={<Navigate to="/brain?tab=pipeline" replace />} />
+            <Route path="/ai/brain" element={<Restricted><Navigate to="/brain/neural" replace /></Restricted>} />
             <Route path="/ai/consensus" element={<Navigate to="/brain?tab=consensus" replace />} />
             <Route path="/ai/algorithms" element={<Navigate to="/brain?tab=lab" replace />} />
             <Route path="/ai/ml" element={<Navigate to="/brain?tab=ml" replace />} />
@@ -795,8 +815,8 @@ export default function App() {
             <Route path="/vuln-heatmap" element={<VulnHeatmap />} />
             <Route path="/audit-log" element={<AuditLog />} />
             <Route path="/admin/audit-log" element={<AdminAuditLogPage />} />
-            <Route path="/admin/users" element={<AdminUsersPage />} />
-            <Route path="/admin/api-keys" element={<RequireRole roles={["admin"]}><AdminApiKeysPage /></RequireRole>} />
+            <Route path="/admin/users" element={<Restricted adminOnly><AdminUsersPage /></Restricted>} />
+            <Route path="/admin/api-keys" element={<Restricted adminOnly><AdminApiKeysPage /></Restricted>} />
             {/* Outbound Webhooks — Multica #4155 */}
             <Route path="/admin/webhooks-out" element={<WebhooksOutboundPage />} />
             <Route path="/cspm" element={<Navigate to="/compliance?tab=cspm" replace />} />
@@ -1328,7 +1348,6 @@ export default function App() {
             <Route path="/cloud-findings" element={<Navigate to="/issues?tab=all" replace />} />
 
             {/* 90-day muscle-memory redirects → Brain hero */}
-            <Route path="/ai/brain" element={<Navigate to="/brain?tab=pipeline" replace />} />
             <Route path="/ai/consensus" element={<Navigate to="/brain?tab=consensus" replace />} />
             <Route path="/ai/algorithms" element={<Navigate to="/brain?tab=lab" replace />} />
             <Route path="/ai/predictions" element={<Navigate to="/brain?tab=predictions" replace />} />
@@ -1336,7 +1355,7 @@ export default function App() {
             <Route path="/factor-weights" element={<Navigate to="/brain?tab=weights" replace />} />
 
             {/* Legacy: BrainVisualization preserved under explicit alias for the Neural Map view */}
-            <Route path="/brain/neural" element={<BrainVisualization />} />
+            <Route path="/brain/neural" element={<Restricted><BrainVisualization /></Restricted>} />
 
             {/* ── GenericDashboard routes — 69 homogeneous pages collapsed 2026-04-27 ── */}
             {DASHBOARD_ROUTES.map(({ path, props }) => (

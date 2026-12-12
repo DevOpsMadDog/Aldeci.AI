@@ -102,8 +102,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright tests
-        working-directory: suite-ui/aldeci-ui-new
-        run: npx playwright test --grep-invert "Console golden path" --reporter=list,html
+        run: python tests/run_legacy_browser.py --grep-invert "Console golden path" --reporter=list,html
         env:
           CI: true
           VITE_LEGACY_UI: "1"
