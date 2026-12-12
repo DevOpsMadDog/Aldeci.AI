@@ -446,7 +446,7 @@ export const teamsApi = {
 
 // ── Auth API (JWT login + token refresh) ──
 export const authApi = {
-  login: (data: { email: string; password: string }) =>
+  login: (data: { email: string; password: string; new_password?: string }) =>
     api.post<{ access_token: string; refresh_token: string; token_type: string; user: AuthUser }>(
       "/api/v1/auth/login",
       data,

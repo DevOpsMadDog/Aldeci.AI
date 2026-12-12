@@ -2,11 +2,22 @@
 # Keep the app on a single internal network. Accept only host-loopback clients.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
+if (( $# > 1 )) || [[ $# == 1 && ${1:-} != --first-login ]]; then
+    echo 'Usage: ./serve-local.sh [--first-login]' >&2
+    exit 2
+fi
 ./preflight.sh
 stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
 bound=$(ss -H -ltn 'sport = :8000')
 [[ -z $bound ]] || { echo 'Host port 8000 is in use. No changes made.' >&2; exit 1; }
 existing=$("${stack[@]}" ps -q aldeci)
+if [[ ${1:-} == --first-login ]]; then
+    # An installation may already contain inventory or managed keys even if
+    # the password account store is empty. Never arm setup on such a volume.
+    volumes=$(docker volume ls --format '{{.Name}}')
+    [[ -z $existing ]] && ! grep -Fxq 'aldeci-onprem_state' <<< "$volumes" ||
+        { echo 'First login requires a new installation. Existing data retained.' >&2; exit 1; }
+fi
 ready=false
 listener=
 cleanup() {
@@ -50,5 +61,9 @@ for attempt in {1..10}; do
     sleep 0.25
 done
 [[ $ready == true ]] || { echo 'Loopback health check failed.' >&2; exit 1; }
+if [[ ${1:-} == --first-login ]]; then
+    gateway=$(ip -4 route get "$address" | awk '{for(i=1;i<NF;i++) if ($i=="src") print $(i+1)}')
+    "${stack[@]}" exec -T aldeci python -m core.first_admin "$gateway"
+fi
 echo 'ALDECI is ready on http://127.0.0.1:8000/'
 wait "$listener"

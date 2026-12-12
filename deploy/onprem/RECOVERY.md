@@ -32,7 +32,41 @@ both to approved independent storage and verify again there. Verification
 checks the digest and SQLite's `PRAGMA integrity_check`. This detects corruption
 but does not authenticate the pair, encrypt data, or validate application logic.
 
-## Rehearse a restore
+## Run a disposable restore drill
+
+Use `drill` before a planned cutover and after transferring a snapshot to
+independent storage. Supply at least one exact table name and expected row
+count from an independent, approved record of the backup point. For example,
+pause writers while recording the counts and taking the snapshot. Do not use
+today's live counts for a historical backup. The names and counts here are
+examples only; use the tables actually present in the selected database.
+Count the entire table, not just a tenant or the open records in the console.
+
+```sh
+python3 sqlite_recovery.py drill /backups/run-001.db \
+  --work-dir /rehearsal \
+  --expect-rows security_findings 1250 \
+  --expect-rows metadata_policy_events 3 \
+  --json
+```
+
+Provide an existing private scratch directory with room for a database copy
+and support for hard links. The drill runs the normal verified restore in a
+new temporary subdirectory, then reopens the result read-only. It checks
+declared foreign keys across the database and compares each requested
+ordinary table's exact count, including zero if specified. Names are
+case-sensitive. It removes the temporary copy on success and handled failures.
+It does not open the live database, change the backup or restart the service.
+
+Require exit code zero. With `--json`, success prints a receipt containing
+`command`, `status`, the verified snapshot's `sha256` and `tables_checked`.
+Retain it with the run time and approved expected counts in your operations
+log. Failures go to standard error and may include table names and counts;
+protect the logs. A mismatch is a reason to investigate, not to overwrite
+the baseline. Counts cannot detect changed values that preserve row totals.
+The drill does not test service startup, application logic or other databases.
+
+## Restore to a retained file
 
 Use a new, unused path in an isolated directory. The CLI will not replace a
 database or reuse a path with leftover SQLite journals. It verifies the snapshot

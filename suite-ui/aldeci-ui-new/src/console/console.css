@@ -320,6 +320,32 @@
   line-height: 1.35;
   margin-bottom: 14px;
 }
+.al-rule-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.al-rule-entry > div {
+  flex: 1 1 30rem;
+}
+.al-rule-entry h2 {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.al-rule-entry svg {
+  color: var(--accent);
+}
+.al-rule-entry p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  max-width: 96ch;
+}
+.al-rule-entry button {
+  min-height: 44px;
+}
 .al-donut-body {
   display: flex;
   justify-content: space-evenly;

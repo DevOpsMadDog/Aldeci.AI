@@ -117,6 +117,9 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [firstLogin, setFirstLogin] = useState(false);
+  const [replacement, setReplacement] = useState("");
+  const [confirm, setConfirm] = useState("");
 
   // SSO
   const [ssoLoading, setSsoLoading] = useState(false);
@@ -134,25 +137,37 @@ export default function LoginPage() {
       e.preventDefault();
       setError(null);
       if (!email.trim() || !password) {
-        setError("Email and password are required.");
+        setError("Enter your username or email and password.");
+        return;
+      }
+      if (firstLogin && replacement !== confirm) {
+        setError("The new passwords do not match.");
         return;
       }
       try {
-        await login(email.trim(), password);
+        await login(email.trim(), password, firstLogin ? replacement : undefined);
         navigate(redirectTarget, { replace: true });
       } catch (err: unknown) {
+        if (email.trim() === "admin" && (err as { response?: { status?: number } }).response?.status === 428) {
+          setFirstLogin(true);
+          return;
+        }
         const msg =
           (err as { response?: { data?: { detail?: string } } })?.response?.data
             ?.detail ?? "Login failed. Check your credentials.";
-        setError(msg);
+        setError(typeof msg === "string" ? msg : "Check your sign-in details.");
       }
     },
-    [email, password, login, navigate, redirectTarget],
+    [email, password, firstLogin, replacement, confirm, login, navigate, redirectTarget],
   );
 
   const handleTabChange = useCallback(
     async (tab: Tab) => {
       setError(null);
+      setFirstLogin(false);
+      setReplacement("");
+      setConfirm("");
+      setPassword("");
       setActiveTab(tab);
       if (tab === "sso" && !providersLoaded) {
         setSsoLoading(true);
@@ -533,19 +548,38 @@ export default function LoginPage() {
                 onSubmit={handleCredentialsSubmit}
                 className="space-y-4"
               >
+                {firstLogin ? (
+                  <>
+                    <p className="text-sm text-slate-300">
+                      Set a new local admin password of at least 12 characters before signing in.
+                    </p>
+                    <Label htmlFor="local-new">New password</Label>
+                    <Input id="local-new" type="password" autoComplete="new-password" minLength={12}
+                      required value={replacement} onChange={(e) => setReplacement(e.target.value)} />
+                    <Label htmlFor="local-confirm">Confirm new password</Label>
+                    <Input id="local-confirm" type="password" autoComplete="new-password"
+                      required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                    <button type="button" className="text-sm text-cyan-300"
+                      onClick={() => handleTabChange("credentials")}>Back to sign in</button>
+                  </>
+                ) : (
+                  <>
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="email"
                     className="text-xs font-semibold uppercase tracking-wide"
                     style={{ color: "oklch(0.55 0.01 250)" }}
                   >
-                    Work Email
+                    Username or work email
                   </Label>
                   <Input
                     id="email"
-                    type="email"
+                    name="email"
+                    type="text"
                     placeholder="you@company.com"
-                    autoComplete="email"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     autoFocus
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -600,6 +634,8 @@ export default function LoginPage() {
                   </div>
                 </div>
 
+                  </>
+                )}
                 <div className="pt-2">
                   <Button
                     type="submit"
@@ -624,7 +660,7 @@ export default function LoginPage() {
                     ) : (
                       <>
                         <LogIn className="mr-2 h-4 w-4" />
-                        Sign in to ALDECI
+                        {firstLogin ? "Set password and sign in" : "Sign in to ALDECI"}
                         <ArrowRight className="ml-auto h-4 w-4 opacity-70" />
                       </>
                     )}

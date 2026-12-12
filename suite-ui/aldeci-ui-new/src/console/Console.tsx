@@ -401,6 +401,7 @@ function Palette({
               <Command.Item
                 key={flow.id}
                 value={`${flow.label} ${flow.purpose} ${flow.id}`}
+                keywords={flow.keywords}
                 onSelect={() => onSelect(flow.id)}
                 className="flex cursor-pointer items-center gap-3 rounded px-2.5 py-2 text-[13px] text-slate-300 data-[selected=true]:bg-cyan-400/10 data-[selected=true]:text-cyan-100"
               >

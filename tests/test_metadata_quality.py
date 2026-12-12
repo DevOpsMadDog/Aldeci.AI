@@ -137,6 +137,75 @@ def test_two_people_review_and_reopen(local):
     with closing(engine._conn()) as db, db:
         db.execute("UPDATE metadata_policy_events SET payload='{}' WHERE sequence=1")
     assert reviewer.get(BASE).status_code == 503
+    assert reviewer.get(BASE + "/handoff").status_code == 503
+
+
+def test_handoff_is_conservative_scoped_and_aggregate_only(local):
+    engine, principal = local
+    author, reviewer = principal("author"), principal("reviewer")
+    reader = principal("reader", "viewer")
+    path = BASE + "/handoff"
+    no_policy = {
+        "schema": "aldeci.handoff.v1",
+        "scope": "tenant_open_findings",
+        "status": "not_evaluated",
+        "reason": "no_approved_policy",
+    }
+    assert reader.get(path).json() == no_policy
+    decision = submit(author)
+    assert reader.get(path).json() == no_policy
+    assert reviewer.post(BASE + "/review", json=decision).status_code == 200
+    res = reader.get(path)
+    assert "no-store" in res.headers["cache-control"]
+    gate = res.json()
+    assert gate == reader.get(BASE).json()["handoff"]
+    assert gate["status"] == "blocked" and gate["reason"] == "metadata_gaps"
+    assert gate["current"]["gaps"] == 4 and gate["current"]["total"] == 5
+    assert gate["change"]["gaps"] == 0 and not gate["inputs_changed"]
+    assert gate["policy"]["proposal_digest"] == decision["digest"]
+    for private in (
+        "reader",
+        "reviewer",
+        "author",
+        "examples",
+        "Not part",
+        "Reviewed ownership",
+        RULE["name"],
+    ):
+        assert private not in res.text
+    assert principal("other", org="b").get(path).json() == no_policy
+    with closing(engine._conn()) as db, db:
+        db.execute(
+            """UPDATE security_findings SET assigned_to='owner',source_tool='import',
+                    asset_id='app',last_seen='2026-10-31T08:00:00Z' WHERE org_id='a'"""
+        )
+    clear = reader.get(path).json()
+    assert clear["status"] == "ready" and clear["reason"] == "all_records_complete"
+    assert clear["change"]["gaps"] == -4 and clear["inputs_changed"]
+    assert clear["change"]["counts"]["invalid_date"] == -3
+    assert clear["approval_baseline"] == gate["approval_baseline"]
+    with closing(engine._conn()) as db, db:
+        db.execute("UPDATE security_findings SET status='resolved' WHERE org_id='a'")
+    empty = reader.get(path).json()
+    assert empty["status"] == "not_evaluated" and empty["reason"] == "no_open_records"
+    assert "change" not in empty
+
+
+def test_handoff_requires_inventory_read_and_independent_approval(local):
+    from apps.api.metadata_quality import _handoff
+
+    _, principal = local
+    denied = principal("no-inventory", "viewer", scopes=["read:sbom"])
+    assert denied.get(BASE + "/handoff").status_code == 403
+    author, reviewer = principal("author"), principal("reviewer")
+    reviewer.post(BASE + "/review", json=submit(author)).raise_for_status()
+    desk = author.get(BASE).json()
+    for invalid in ({"baseline": None}, {"reviewer": "author"}, {"reviewer": None}):
+        gate = _handoff({**desk["active"], **invalid}, desk["report"])
+        assert (
+            gate["status"] == "not_evaluated"
+            and gate["reason"] == "approval_evidence_missing"
+        )
 
 
 def test_source_changes_invalidate_preview_and_approval(local):

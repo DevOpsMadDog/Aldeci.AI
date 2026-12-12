@@ -264,11 +264,16 @@ jobs:
   # Exercise the actual isolated deployment profile, not the general stack.
   air-gapped-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Prepare native Linux host
         run: command -v socat || (sudo apt-get update -qq && sudo apt-get install -y socat)
@@ -291,11 +296,14 @@ jobs:
           export FIXOPS_API_TOKEN=$(openssl rand -hex 32)
           export FIXOPS_JWT_SECRET=$(openssl rand -hex 48)
           stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
-          ./serve-local.sh &
+          restored=(docker compose --env-file /dev/null -p aldeci-restore -f compose.yml)
+          export ALDECI_DISPOSABLE_QA_PASSWORD=$(openssl rand -hex 24)
+          log="$RUNNER_TEMP/aldeci-startup.log"
+          ./serve-local.sh --first-login >"$log" &
           listener=$!
-          trap 'kill "$listener" 2>/dev/null || true; wait "$listener" || true; "${stack[@]}" down -v' EXIT
+          trap 'if [[ -n $listener ]]; then kill "$listener" 2>/dev/null || true; wait "$listener" || true; fi; "${restored[@]}" down -v; "${stack[@]}" down -v' EXIT
           deadline=$((SECONDS + 300))
-          until curl -fs --max-time 3 http://127.0.0.1:8000/health >/dev/null; do
+          until grep -q 'ALDECI is ready' "$log" && curl -fs --max-time 3 http://127.0.0.1:8000/health >/dev/null; do
             kill -0 "$listener"
             (( SECONDS < deadline )) || exit 1
             sleep 1
@@ -307,3 +315,48 @@ jobs:
           curl -fsS http://127.0.0.1:8000/console/metadata | grep 'id="root"'
           curl -fsS -H "X-API-Key: $FIXOPS_API_TOKEN" http://127.0.0.1:8000/api/v1/findings/console/metadata |
             python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["active"] is None and not r["can_review"]'
+          python3 ../../tests/onprem_bootstrap_check.py setup
+          kill "$listener"
+          wait "$listener" || test "$?" = 143
+          listener=
+          "${stack[@]}" stop aldeci
+          if ./serve-local.sh --first-login 2>"$RUNNER_TEMP/refused"; then exit 1; fi
+          grep -F 'requires a new installation' "$RUNNER_TEMP/refused"
+          # Copy an offline disposable volume into a second, empty project.
+          # Never start either project against the other's storage.
+          "${restored[@]}" create --no-build --pull never
+          volumes=(-v aldeci-onprem_state:/original:ro -v aldeci-restore_state:/restored)
+          docker run --rm --network none --user 0 --entrypoint /bin/sh "${volumes[@]}" "$ALDECI_IMAGE" -ec '
+            test -f /original/users.db
+            test ! -f /restored/users.db
+            cp -a /original/. /restored/
+            cmp /original/users.db /restored/users.db'
+          "${restored[@]}" up -d --no-build --pull never --wait --wait-timeout 270
+          "${restored[@]}" exec -T -e ALDECI_DISPOSABLE_QA_PASSWORD aldeci python - restored < ../../tests/onprem_bootstrap_check.py
+
+      - name: Assemble and verify the tested offline candidate
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          image="aldeci-onprem:$revision"
+          docker tag aldeci:local "$image"
+          docker save -o "$RUNNER_TEMP/image.tar" "$image"
+          dest="$RUNNER_TEMP/aldeci-onprem.tar"
+          python3 deploy/onprem/package_release.py build "$RUNNER_TEMP/image.tar" "$dest" --revision "$revision" --image "$image"
+          digest=$(sha256sum "$dest" | cut -d' ' -f1)
+          python3 deploy/onprem/package_release.py verify "$dest" --sha256 "$digest"
+          printf '%s  aldeci-onprem.tar\n' "$digest" > "$dest.sha256"
+          echo "ALDECI offline candidate $revision SHA-256: $digest" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attach the offline candidate to this PR run
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aldeci-onprem-linux-amd64-${{ github.event.pull_request.head.sha }}
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/aldeci-onprem.tar
+            ${{ runner.temp }}/aldeci-onprem.tar.sha256

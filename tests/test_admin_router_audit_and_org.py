@@ -20,36 +20,75 @@ import json
 import uuid
 
 import pytest
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 
 @pytest.fixture(scope="module")
 def tenant(tmp_path_factory):
-    import os
+    from apps.api import admin_router, auth_router
+    from apps.api.auth_deps import require_scope, verify_api_key
+    from apps.api.org_middleware import OrgIdMiddleware
+    from core.audit_logger import create_audit_logger
+    from core.email_verification_db import EmailVerificationDB
+    from core.user_db import UserDB
 
-    os.environ["FIXOPS_DATA_DIR"] = str(tmp_path_factory.mktemp("adminrt"))
-    os.environ["FIXOPS_BODY_TENANT_GUARD"] = "off"
+    # Mount the same dependencies as platform_app, without building hundreds
+    # of unrelated routers inside the test's ten-second timeout.
+    app = FastAPI()
+    app.add_middleware(OrgIdMiddleware)
+    app.include_router(auth_router.router)
+    app.include_router(
+        admin_router.router,
+        dependencies=[Depends(verify_api_key), Depends(require_scope("admin:all"))],
+    )
 
-    from apps.api.app import create_app
-
-    client = TestClient(create_app())
-    suffix = uuid.uuid4().hex[:8]
-    email, password = f"adm-{suffix}@example.com", "Aldeci-Demo-2026!x"
-    client.post("/api/v1/auth/signup", json={
-        "email": email, "password": password, "first_name": "A", "last_name": "D"})
-    token = client.post("/api/v1/auth/login", json={
-        "email": email, "password": password}).json().get("access_token", "")
-    assert token
-    claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))
-    return client, {"Authorization": f"Bearer {token}"}, claims["org_id"], suffix
+    data = tmp_path_factory.mktemp("adminrt")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("FIXOPS_DATA_DIR", str(data))
+        mp.setenv("FIXOPS_USERS_DB", str(data / "users.db"))
+        mp.delenv("FIXOPS_SMTP_HOST", raising=False)
+        # Other modules may have already imported and cached the stores.
+        mp.setattr(auth_router, "_user_db", UserDB())
+        mp.setattr(auth_router, "_ev_db", EmailVerificationDB(str(data / "email.db")))
+        mp.setattr(admin_router, "_db", None)
+        mp.setattr(admin_router, "_audit", create_audit_logger(data / "audit.db"))
+        with TestClient(app) as client:
+            suffix = uuid.uuid4().hex[:8]
+            email, password = f"adm-{suffix}@example.com", "Aldeci-Demo-2026!x"
+            signup = client.post(
+                "/api/v1/auth/signup",
+                json={
+                    "email": email,
+                    "password": password,
+                    "first_name": "A",
+                    "last_name": "D",
+                },
+            )
+            assert signup.status_code == 201
+            login = client.post(
+                "/api/v1/auth/login", json={"email": email, "password": password}
+            )
+            assert login.status_code == 200
+            token = login.json()["access_token"]
+            claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "==="))
+            yield client, {"Authorization": f"Bearer {token}"}, claims["org_id"], suffix
 
 
 def test_admin_create_user_does_not_500(tenant) -> None:
     """It returned 201 only after the audit call was corrected."""
     client, headers, _org, suffix = tenant
-    response = client.post("/api/v1/admin/users", headers=headers, json={
-        "email": f"adm-created-{suffix}@example.com", "first_name": "A",
-        "last_name": "U", "password": "Aldeci-Demo-2026!x", "role": "viewer"})
+    response = client.post(
+        "/api/v1/admin/users",
+        headers=headers,
+        json={
+            "email": f"adm-created-{suffix}@example.com",
+            "first_name": "A",
+            "last_name": "U",
+            "password": "Aldeci-Demo-2026!x",
+            "role": "viewer",
+        },
+    )
     assert response.status_code == 201, response.text[:200]
 
 
@@ -58,9 +97,17 @@ def test_the_created_user_belongs_to_the_callers_org(tenant) -> None:
     from core.user_db import UserDB
 
     email = f"adm-org-{suffix}@example.com"
-    client.post("/api/v1/admin/users", headers=headers, json={
-        "email": email, "first_name": "A", "last_name": "U",
-        "password": "Aldeci-Demo-2026!x", "role": "viewer"})
+    client.post(
+        "/api/v1/admin/users",
+        headers=headers,
+        json={
+            "email": email,
+            "first_name": "A",
+            "last_name": "U",
+            "password": "Aldeci-Demo-2026!x",
+            "role": "viewer",
+        },
+    )
     stored = UserDB().get_user_by_email(email)
     assert stored is not None
     assert getattr(stored, "org_id", None) == org
@@ -90,6 +137,9 @@ def test_no_call_site_uses_the_method_that_never_existed() -> None:
 
     src = (
         pathlib.Path(__file__).resolve().parents[1]
-        / "suite-api" / "apps" / "api" / "admin_router.py"
+        / "suite-api"
+        / "apps"
+        / "api"
+        / "admin_router.py"
     ).read_text()
     assert "_audit.log_admin_action(" not in src

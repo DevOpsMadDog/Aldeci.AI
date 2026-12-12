@@ -7,6 +7,7 @@ import {
   Layers,
   CircleAlert,
   Boxes,
+  ClipboardCheck,
   ListChecks,
 } from "lucide-react";
 import {
@@ -215,6 +216,24 @@ export function OverviewScreen() {
           </button>
         </div>
       </div>
+      {available.includes("metadata") && (
+        <section className="al-surface al-rule-entry" aria-labelledby="metadata-rules">
+          <div>
+            <h2 id="metadata-rules">
+              <ClipboardCheck size={18} aria-hidden />
+              Custom metadata rules
+            </h2>
+            <p>
+              Check required fields and record age locally across all open records in this tenant.
+              Inspect gaps and export JSON evidence. A separate reviewer must approve each rule
+              before it takes effect.
+            </p>
+          </div>
+          <button className="al-link" onClick={() => go("metadata")}>
+            Open metadata quality <ArrowRight size={16} aria-hidden />
+          </button>
+        </section>
+      )}
       <Resolve
         result={result}
         what="the portfolio"

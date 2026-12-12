@@ -33,7 +33,16 @@ type Report = {
   rule: Rule;
 };
 type Baseline = Pick<Report, "total" | "complete" | "gaps" | "counts" | "as_of">;
+type Handoff = {
+  schema: "aldeci.handoff.v1";
+  status: "ready" | "blocked" | "not_evaluated";
+  reason: string;
+  policy?: { version: number };
+  current?: Baseline & { snapshot: string };
+  change?: { gaps: number; total: number };
+};
 type Overview = {
+  handoff?: Handoff;
   can_propose: boolean;
   can_review: boolean;
   actor: string | null;
@@ -94,6 +103,8 @@ function exportReport(
   const version = policy?.version;
   const data = {
     version,
+    report_type: policy ? "active" : "preview",
+    inputs_changed: policy ? policy.snapshot !== snapshot : undefined,
     approval_baseline: policy?.baseline ?? undefined,
     approved_snapshot: policy?.snapshot,
     rule,
@@ -105,15 +116,53 @@ function exportReport(
     snapshot,
     examples: examples.slice(0, 10).map(({ id, missing }) => ({ id, missing })),
   };
+  downloadJson(data, "aldeci-metadata-" + (version == null ? "preview" : "v" + version) + "-" + as_of.slice(0, 10));
+}
+
+function downloadJson(data: unknown, filename: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download =
-    "aldeci-metadata-" + (version == null ? "preview" : "v" + version) + "-" + as_of.slice(0, 10) + ".json";
+  anchor.download = filename + ".json";
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function HandoffSummary({ data }: { data: Overview }) {
+  const { handoff, active, report } = data;
+  if (!active) return null;
+  if (!report || handoff?.schema !== "aldeci.handoff.v1" || handoff.policy?.version !== active.version ||
+      handoff.current?.snapshot !== report.snapshot) {
+    return <p role="alert">Handoff decision unavailable. Refresh to check the active policy.</p>;
+  }
+  const { change, status } = handoff;
+  const ready = status === "ready" && report.total > 0 && report.gaps === 0;
+  const blocked = status === "blocked";
+  const title = ready ? "Ready for handoff" : blocked ? "Handoff blocked" : "Handoff not evaluated";
+  return (
+    <section className="al-surface mq-row mq-handoff" aria-label="Evidence handoff">
+      <div>
+        <h2 className={ready ? "mq-good" : "mq-warn"}>{title}</h2>
+        <p>
+          {ready
+            ? "All " + fmt(report.total) + " open records meet the approved metadata checks."
+            : blocked
+              ? fmt(report.gaps) + " of " + fmt(report.total) + " open records need attention."
+              : report.total ? "Approval evidence is missing." : "No open records to evaluate."}
+          {change && (change.gaps === 0
+            ? " Gap count unchanged since approval."
+            : " Net change since approval: " + (change.gaps > 0 ? "+" : "") + fmt(change.gaps) + " records with gaps.")}
+        </p>
+        <small>Active policy v{active.version} only. This checks record quality, not whether an asset is secure.</small>
+      </div>
+      <button className="al-control" onClick={() => downloadJson(handoff,
+        "aldeci-handoff-v" + active.version + "-" + report.as_of.slice(0, 10))}>
+        <Download aria-hidden size={15} /> Export handoff summary
+      </button>
+    </section>
+  );
 }
 
 const gapLabels: Record<keyof Report["counts"], string> = {
@@ -697,6 +746,8 @@ export function MetadataScreen() {
   }, [revision]);
 
   const actions = { busy, setBusy, reload };
+  const reviewFirst = data?.can_review && data.pending.some((p) => p.author !== data.actor);
+  const draft = data && <Draft key={editId} data={data} actions={actions} source={source} />;
   return (
     <div className="mq">
       <div className="mq-row">
@@ -720,7 +771,8 @@ export function MetadataScreen() {
       {error && <p role="alert">{error}</p>}
       {data && (
         <>
-          <Draft key={editId} data={data} actions={actions} source={source} />
+          <HandoffSummary data={data} />
+          {!reviewFirst && draft}
           <section className="al-surface">
             <h2>Pending proposals ({data.pending.length})</h2>
             <p>
@@ -732,6 +784,7 @@ export function MetadataScreen() {
               <Proposal key={policy.version} policy={policy} actions={actions} data={data} />
             ))}
           </section>
+          {reviewFirst && draft}
           <section className="al-surface">
             <h2>
               Policy history <small>Latest 20 decisions</small>

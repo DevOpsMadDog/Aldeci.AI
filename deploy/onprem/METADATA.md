@@ -73,6 +73,15 @@ rollout. Browsing pages does not expand the report export.
 
 ## Record handling
 
+**Export handoff summary** contains the active decision, approved policy version,
+timing, snapshot digests, counts and net change where available. There are no
+example IDs, account IDs, rule names or review comments in this aggregate
+format. The [handoff gate](HANDOFF.md) describes the decision contract and
+offline pipeline interface. Only a nonempty set of open findings with zero
+metadata gaps under an independently approved rule is ready. A preview is
+not an approval. If the active policy is narrower than expected, pin the
+approved proposal digest before accepting a handoff.
+
 The authenticated base is `/api/v1/findings/console/metadata`. GET returns the
 current state. POST `/preview` accepts a rule; POST `/proposals` accepts the rule
 and preview snapshot. POST `/review` takes a version, proposal digest, decision
@@ -80,7 +89,7 @@ and reason. Use the console or the local OpenAPI schema for request models.
 Conflicts return 409; do not blindly retry a decision. If the history cannot
 be verified, suspend changes and investigate before restoring a known copy.
 
-Exports contain rule details, timestamps, totals, checks, snapshot identifiers,
+The separate **Export JSON** detail report contains rule details, timestamps, totals, checks, snapshot identifiers,
 an approval baseline when applicable, and up to ten example IDs and gap labels.
 Protect exports as internal data. Source descriptions and record payloads are
 not exported. The event history is in the local findings database, alongside

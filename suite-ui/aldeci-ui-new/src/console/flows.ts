@@ -38,6 +38,7 @@ export interface Flow {
   label: string;
   /** One line a new user can act on. */
   purpose: string;
+  keywords?: string[];
   personas: Persona[];
   /** Measured to return tenant-varying data. */
   endpoints: string[];
@@ -109,7 +110,8 @@ export const FLOWS: Flow[] = [
   {
     id: "metadata",
     label: "Metadata quality",
-    purpose: "Check required fields and last-seen dates across all open records in this tenant.",
+    purpose: "Check whether open findings are ready for handoff under an independently approved policy.",
+    keywords: ["proposal", "approve", "review", "assignee", "rules", "freshness", "evidence"],
     personas: PERSONAS.map((p) => p.id),
     endpoints: ["/api/v1/findings/console/metadata"],
     hotkey: "m",

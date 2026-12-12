@@ -1,7 +1,8 @@
 // Run from this package after npm run build. Uses no running tenant, external
 // service, inherited API key, browser storage state, or fixed test password.
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -26,7 +27,7 @@ const paths = [
 const qaHome = await mkdtemp(join(homedir(), ".aldeci-metadata-qa-"));
 const service = spawn("python", ["tests/onprem_metadata_server.py"], {
   cwd: root,
-  stdio: ["ignore", "ignore", "ignore", "pipe"],
+  stdio: ["pipe", "ignore", "ignore", "pipe"],
   env: {
     PATH: process.env.PATH,
     HOME: qaHome,
@@ -55,7 +56,7 @@ try {
   }
   clearTimeout(startup);
   browser = await chromium.launch({ headless: true });
-  async function open(user, width) {
+  async function blank(width, setup = false) {
     const page = await browser.newPage({ viewport: { width, height: 940 } });
     page.setDefaultTimeout(15000);
     await page.route("**/*", (route) => {
@@ -68,8 +69,13 @@ try {
     });
     page.on("pageerror", () => failures.push("page exception"));
     page.on("response", (res) => {
+      if (setup && res.status() === 428 && res.url() === host + "/api/v1/auth/login") return;
       if (res.status() >= 400) failures.push(res.status());
     });
+    return page;
+  }
+  async function open(user, width) {
+    const page = await blank(width);
     await page.goto(host + "/console/metadata");
     await page.getByRole("button", { name: "API key", exact: true }).click();
     await page.locator("input[type=password]").fill(identities[user]);
@@ -79,6 +85,33 @@ try {
     return page;
   }
   const click = (p, name) => p.getByRole("button", { name, exact: true }).click();
+  const replacement = randomBytes(32).toString("base64url");
+  for (const setup of [true, false]) {
+    const page = await blank(setup ? 375 : 1440, setup);
+    await page.goto(host + "/console/overview");
+    await page.getByLabel("Username or email").fill("admin");
+    await page.getByLabel("Password", { exact: true }).fill(setup ? "admin" : replacement);
+    await click(page, "Sign in");
+    if (setup) {
+      await page.getByRole("heading", { name: "Set your admin password" }).waitFor();
+      assert(await page.evaluate(() => !localStorage.getItem("aldeci.authToken")));
+      await page.getByLabel("New password", { exact: true }).fill(replacement);
+      await page.getByLabel("Confirm new password").fill(replacement + "x");
+      await click(page, "Set password and sign in");
+      await page.getByText("The new passwords do not match.").waitFor();
+      await page.getByLabel("Confirm new password").fill(replacement);
+      await click(page, "Set password and sign in");
+    }
+    await page.getByRole("heading", { name: "Custom metadata rules" }).waitFor();
+    await page.getByText("No open findings in this scope", { exact: true }).waitFor();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await click(page, "Open metadata quality");
+    await page.getByRole("heading", { name: "Rule editor" }).waitFor();
+    await page.getByRole("heading", { name: "No active policy" }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/console/metadata");
+    await page.close();
+  }
+  console.log("First login, password replacement, fresh session, desktop and mobile overview to metadata passed.");
   async function browse(page, capture = false) {
     await click(page, "Review records with gaps (5,000)");
     const rows = page.getByRole("table", { name: "Records with gaps" }).locator("tbody tr");
@@ -91,10 +124,10 @@ try {
     await rows.first().getByText("qa-00050", { exact: true }).waitFor();
     if (capture && process.env.ALDECI_QA_CAPTURE_DIR) {
       const viewport = page.viewportSize();
-      await page.setViewportSize({ width: 1440, height: 1720 });
+      await page.setViewportSize({ width: 1440, height: 1940 });
       await page.evaluate(() => window.scrollTo(0, 0));
       const content = await page.locator(".mq").boundingBox();
-      assert(content && content.y + content.height < 1720, "Incomplete approval capture");
+      assert(content && content.y + content.height < 1940, "Incomplete approval capture");
       await page.screenshot({
         path: join(process.env.ALDECI_QA_CAPTURE_DIR, "ALDECI-Metadata-Approval-QA.png"),
         animations: "disabled",
@@ -140,6 +173,8 @@ try {
   await author.getByText("Gaps by check").waitFor();
   assert.equal(await author.getByRole("button", { name: "Approve v1" }).count(), 0);
   const reviewer = await open("reviewer", 375);
+  const headings = await reviewer.locator(".mq h2").allTextContents();
+  assert.equal(headings[0], "Pending proposals (1)");
   await click(reviewer, "Preview proposal v1");
   await reviewer.getByLabel("Review reason").fill("Checked completeness and attribution");
   await click(reviewer, "Approve v1");
@@ -166,6 +201,41 @@ try {
   assert.equal(await exported(), digest);
   await reader.reload();
   assert.equal(await exported(), digest);
+  const corrected = once(channel, "line", { signal: AbortSignal.timeout(15000) });
+  service.stdin.end("assign-100\n");
+  assert.equal(JSON.parse((await corrected)[0]).changed, 100);
+  await click(reader, "Refresh");
+  await reader.getByText(/4,900 of 10,000 open records need attention/).waitFor();
+  await reader.getByRole("heading", { name: "Handoff blocked" }).waitFor();
+  const receipt = reader.waitForEvent("download");
+  await click(reader, "Export handoff summary");
+  const gate = JSON.parse(await readFile(await (await receipt).path(), "utf8"));
+  assert.equal(gate.status, "blocked");
+  assert.equal(gate.change.gaps, -100);
+  assert.equal(gate.current.gaps, 4900);
+  assert.equal(gate.approval_baseline.gaps, 5000);
+  assert.equal(gate.approved_snapshot, digest);
+  assert.notEqual(gate.current.snapshot, digest);
+  assert.equal(gate.inputs_changed, true);
+  assert(!JSON.stringify(gate).includes("qa-") && !JSON.stringify(gate).includes("examples"));
+  const check = spawnSync("python", ["deploy/onprem/handoff_gate.py", "--proposal-digest", gate.policy.proposal_digest],
+    { cwd: root, input: JSON.stringify(gate), encoding: "utf8" });
+  assert.equal(check.status, 1);
+  assert.deepEqual(JSON.parse(check.stdout), { status: "blocked", reason: "metadata_gaps" });
+  const detailed = reader.waitForEvent("download");
+  await click(reader, "Export JSON");
+  const changedReport = JSON.parse(await readFile(await (await detailed).path(), "utf8"));
+  assert.equal(changedReport.snapshot, gate.current.snapshot);
+  assert.equal(changedReport.inputs_changed, true);
+  assert.equal(changedReport.approval_baseline.gaps, 5000);
+  assert.equal(changedReport.gaps, 4900);
+  assert.equal(changedReport.examples.length, 10);
+  if (process.env.ALDECI_QA_CAPTURE_DIR) {
+    await reader.setViewportSize({ width: 1440, height: 1170 });
+    await reader.evaluate(() => window.scrollTo(0, 0));
+    await reader.screenshot({ path: join(process.env.ALDECI_QA_CAPTURE_DIR, "ALDECI-Handoff-QA.png"), animations: "disabled" });
+  }
+  console.log("Handoff export: 4,900 current gaps vs 5,000 at approval, no record IDs in summary.");
   await reader.getByLabel("Maximum age (days)").fill("14");
   await click(reader, "Preview rule");
   await reader.getByText(/cannot submit/).waitFor();

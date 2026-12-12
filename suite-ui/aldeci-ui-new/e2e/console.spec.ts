@@ -96,6 +96,14 @@ test.describe("Console golden path", () => {
     expect(snapshot.findings).toEqual([]);
     await expect(page.getByRole("heading", { name: "Security overview" })).toBeVisible();
     await expect(page.locator(".al-stats strong").first()).toHaveText(snapshot.total.toLocaleString("en-US"));
+    await page.getByRole("button", { name: "Open metadata quality" }).click();
+    const preview = page.waitForResponse(
+      (r) => r.url().endsWith("/api/v1/findings/console/metadata/preview") && r.status() === 200,
+    );
+    await page.getByRole("button", { name: "Preview rule" }).click();
+    expect((await (await preview).json()).total).toBeGreaterThan(0);
+    await expect(page.getByRole("heading", { name: "Gaps by check" })).toBeVisible();
+    await page.goto("/console/overview");
     await page.locator(".al-asset-list button").first().click();
     await expect(page.getByRole("heading", { name: "Work the queue" })).toBeVisible();
     await expect(page.getByText("Clear filters")).toBeVisible();

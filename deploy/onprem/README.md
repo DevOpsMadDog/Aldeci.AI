@@ -20,6 +20,10 @@ archive path. If the image is already loaded, skip this command:
 docker image load -i "$ALDECI_IMAGE_ARCHIVE"
 ```
 
+For a bundled release, follow the [offline package procedure](PACKAGE.md)
+first. The outer release tar is not a Docker image. Verify and unpack it,
+then load the inner `image.tar`.
+
 Export these variables to the operator shell using your local secrets manager
 or service manager. Keep the variables available for all Compose commands.
 
@@ -32,6 +36,26 @@ or service manager. Keep the variables available for all Compose commands.
 Do not commit credentials, put them in shell history, or share rendered
 Compose configuration. Docker administrators can inspect container environment
 variables. The commands below ignore implicit `.env` files.
+
+## Optional first login on a new, dedicated host
+
+For an empty installation only, use `./serve-local.sh --first-login` **instead of**
+the ordinary first start. Keep the operator shell and the local browser on a
+trusted single-user Linux host. The launcher checks for an existing service or
+named volume and will not arm setup on either. Wait for the ready message, then
+open [the local Console](http://127.0.0.1:8000/) on that host, not via a proxy.
+Choose Password, enter username `admin` and setup password `admin`, then choose
+a new, unique password (at least 12 characters, at most 72 UTF-8 bytes).
+
+No session or account is created with the setup password alone. The window
+expires after ten minutes or an API restart and cannot be reopened by the
+launcher on that volume. After completion, use `admin` and the replacement
+password. If setup expires, use the independently managed API credential and
+the site's normal account provisioning process. Never delete data to rearm
+setup. Keep this option disabled on multi-user or remotely accessible hosts:
+anyone with access to the local listener during setup could claim the account.
+For a shared enterprise installation, provision individual identities instead.
+No hosted page, preview or existing account is changed by this option.
 
 ## Start and verify
 
@@ -70,6 +94,9 @@ an outbound network to work around a failed check.
 
 See [Metadata quality](METADATA.md) to provision separate named roles and
 exercise a proposal. The startup credential alone cannot approve a rule.
+Use the [handoff gate](HANDOFF.md) for an aggregate decision in a downstream
+workflow. A ready result means the selected metadata checks passed, not that
+the underlying software is safe to release.
 See [SQLite recovery](RECOVERY.md) for a one-database rehearsal; it is not
 a substitute for a complete service restore.
 

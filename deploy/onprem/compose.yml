@@ -24,6 +24,7 @@ services:
       FIXOPS_USE_COUNCIL: "0"
       ALDECI_SEED_DEMO: "0"
       FIXOPS_DATA_DIR: /app/data
+      FIXOPS_USERS_DB: /app/data/users.db
       FIXOPS_DATA_ROOT_ALLOWLIST: /app/data
       ALDECI_DATA_ROOT: /app/data
     volumes:

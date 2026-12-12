@@ -24,6 +24,12 @@
   flex: 1 1 180px;
   min-width: 0;
 }
+.mq-handoff > div {
+  flex-basis: 400px;
+}
+.mq-handoff h2 {
+  margin-bottom: 4px;
+}
 .mq-stack,
 .mq-report,
 .mq-guide,

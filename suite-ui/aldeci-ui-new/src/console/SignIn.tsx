@@ -7,7 +7,7 @@
  * real deployment had no way to authenticate: every screen rendered 401.
  *
  * Two paths, both validated by the server before a session exists:
- *   - Email + password  -> POST /api/v1/auth/login  (JWT, short-lived)
+ *   - Email or local username + password -> POST /api/v1/auth/login
  *   - API key           -> GET  /api/v1/auth/me     (identity + role from the server)
  *
  * The client never assigns itself a role. Whatever the API says the
@@ -38,19 +38,41 @@ export function SignIn() {
   const [mode, setMode] = useState<Mode>("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [firstLogin, setFirstLogin] = useState(false);
+  const [replacement, setReplacement] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
+  function cancelSetup() {
+    setFirstLogin(false);
+    setReplacement("");
+    setConfirm("");
+    setPassword("");
+    setError(null);
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
       if (mode === "password") {
-        await login(email.trim(), password);
+        if (firstLogin && replacement !== confirm) {
+          setError("The new passwords do not match.");
+          return;
+        }
+        await login(email.trim(), password, firstLogin ? replacement : undefined);
       } else {
         await loginWithApiKey(apiKey);
       }
     } catch (err) {
+      if (
+        mode === "password" &&
+        email.trim() === "admin" &&
+        (err as { response?: { status?: number } }).response?.status === 428
+      ) {
+        setFirstLogin(true);
+        return;
+      }
       setError(readableError(err));
     }
   };
@@ -66,25 +88,30 @@ export function SignIn() {
           ALDECI
         </div>
 
-        <h1 className="text-[26px] font-semibold tracking-tight text-slate-100">Sign in</h1>
+        <h1 className="text-[26px] font-semibold tracking-tight text-slate-100">
+          {firstLogin ? "Set your admin password" : "Sign in"}
+        </h1>
         <p className="mt-1 text-sm leading-relaxed text-slate-500">
-          Access your organisation’s security workspace.
+          {firstLogin
+            ? "Choose a new password for admin before opening the console. Use at least 12 characters."
+            : "Access your organisation’s security workspace."}
         </p>
 
         <div className="mt-6 grid grid-cols-2 gap-1 rounded-md border border-white/8 bg-white/[0.02] p-1 text-[12px]">
           {(
             [
-              ["password", "Email & password", Mail],
+              ["password", "Password", Mail],
               ["apikey", "API key", KeyRound],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
+              disabled={loading}
               aria-pressed={mode === id}
               onClick={() => {
                 setMode(id);
-                setError(null);
+                cancelSetup();
               }}
               className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 transition ${
                 mode === id ? "bg-white/[0.06] text-slate-100" : "text-slate-500 hover:text-slate-300"
@@ -97,12 +124,30 @@ export function SignIn() {
         </div>
 
         <form onSubmit={submit} className="mt-5 space-y-3">
-          {mode === "password" ? (
+          {firstLogin ? (
             <>
               <label className="block">
-                <span className="mb-1 block text-[11px] uppercase tracking-wider text-slate-500">Email</span>
+                <span className="mb-1 block text-[11px] uppercase tracking-wider text-slate-500">New password</span>
+                <input type="password" autoComplete="new-password" minLength={12} required
+                  value={replacement} onChange={(e) => setReplacement(e.target.value)} className={field} />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11px] uppercase tracking-wider text-slate-500">Confirm new password</span>
+                <input type="password" autoComplete="new-password" required
+                  value={confirm} onChange={(e) => setConfirm(e.target.value)} className={field} />
+              </label>
+              <button type="button" className="text-sm text-cyan-300" onClick={cancelSetup} disabled={loading}>
+                Back to sign in
+              </button>
+            </>
+          ) : mode === "password" ? (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-[11px] uppercase tracking-wider text-slate-500">Username or email</span>
                 <input
-                  type="email"
+                  type="text"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   autoComplete="username"
                   required
                   value={email}
@@ -151,7 +196,7 @@ export function SignIn() {
             disabled={loading}
             className="w-full rounded-md bg-cyan-400/90 px-3 py-2 text-[13px] font-medium text-[#08090c] transition hover:bg-cyan-300 disabled:opacity-50"
           >
-            {loading ? "Signing in…" : "Sign in"}
+            {loading ? "Signing in…" : firstLogin ? "Set password and sign in" : "Sign in"}
           </button>
         </form>
       </div>

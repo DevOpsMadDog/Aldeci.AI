@@ -95,7 +95,7 @@ interface AuthState {
   /** True when the user holds a valid session */
   isAuthenticated: boolean;
   /** Perform email+password login.  Stores JWT on success. */
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, newPassword?: string) => Promise<void>;
   /** Validate + activate an API key session.  Throws if the key is rejected. */
   loginWithApiKey: (apiKey: string) => Promise<void>;
   /** Clear the session and redirect to /login. */
@@ -204,10 +204,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isAuthenticated = user !== null;
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, newPassword?: string) => {
     setLoading(true);
     try {
-      const { data } = await authApi.login({ email, password });
+      const { data } = await authApi.login({
+        email, password, ...(newPassword !== undefined ? { new_password: newPassword } : {}),
+      });
       const accessToken = data.access_token;
       const refreshToken = data.refresh_token;
       const userData = data.user as AuthUser | undefined;

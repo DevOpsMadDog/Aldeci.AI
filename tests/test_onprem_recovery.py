@@ -1,6 +1,7 @@
 """Exercise the standalone recovery CLI using only synthetic local data."""
 
 import hashlib
+import json
 import sqlite3
 import subprocess
 import sys
@@ -37,8 +38,109 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0 if success else 1, result.stderr)
         self.assertNotIn("Traceback", result.stderr)
         if success:
-            self.assertEqual(result.stdout.strip(), f"{args[0]} OK: {args[-1]}")
+            if "--json" in args:
+                return json.loads(result.stdout)
+            output = args[1] if args[0] == "drill" else args[-1]
+            self.assertEqual(result.stdout.strip(), f"{args[0]} OK: {output}")
+        else:
+            self.assertEqual(result.stdout, "")
         return result.stderr
+
+    def drill(self, *args, success=True):
+        scratch = self.root / "private #1"
+        scratch.mkdir(exist_ok=True)
+        marker = scratch / "rehearsal.db"
+        marker.write_bytes(b"unrelated")
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        result = self.cli(
+            "drill",
+            self.snapshot,
+            "--work-dir",
+            scratch,
+            "--expect-rows",
+            *args,
+            success=success,
+        )
+        self.assertEqual(list(scratch.iterdir()), [marker])
+        self.assertEqual(
+            {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before
+        )
+        return result
+
+    def test_drill_checks_snapshot_not_live_data_and_returns_receipt(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute('CREATE TABLE "extra ""records" (id INTEGER)')
+            self.cli("backup", self.source, self.snapshot)
+            db.execute("DELETE FROM events")
+            db.commit()
+        self.drill("events", "1")
+        receipt = self.drill(
+            "events", "1", "--expect-rows", 'extra "records', "0", "--json"
+        )
+        self.assertEqual(
+            receipt,
+            {
+                "command": "drill",
+                "status": "ok",
+                "sha256": self.checksum.read_text().strip(),
+                "tables_checked": 2,
+            },
+        )
+        error = self.drill(
+            "events", "1", "--expect-rows", 'extra "records', "1", success=False
+        )
+        self.assertIn("row count mismatch", error)
+
+    def test_drill_requires_existing_scratch_directory(self):
+        self.cli("backup", self.source, self.snapshot)
+        missing = self.root / "missing"
+        self.cli(
+            "drill",
+            self.snapshot,
+            "--work-dir",
+            missing,
+            "--expect-rows",
+            "events",
+            "1",
+            success=False,
+        )
+        self.assertFalse(missing.exists())
+
+    def test_drill_rejects_wrong_content_and_bad_expectations(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("CREATE VIEW summary AS SELECT * FROM events")
+        self.cli("backup", self.source, self.snapshot)
+        for name, count, message in (
+            ("events", "2", "row count mismatch"),
+            ("missing", "0", "missing ordinary table"),
+            ("summary", "1", "missing ordinary table"),
+            ("events", "-1", "nonnegative integer"),
+            ("events", "1.5", "nonnegative integer"),
+        ):
+            with self.subTest(name=name, count=count):
+                self.assertIn(message, self.drill(name, count, "--json", success=False))
+        error = self.drill("events", "1", "--expect-rows", "events", "1", success=False)
+        self.assertIn("distinct table", error)
+
+    def test_drill_rejects_orphan_rows_even_if_snapshot_verifies(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("CREATE TABLE parents (id INTEGER PRIMARY KEY)")
+            db.execute("CREATE TABLE children (parent INTEGER REFERENCES parents(id))")
+            db.execute("INSERT INTO children VALUES (42)")
+            db.commit()
+        self.cli("backup", self.source, self.snapshot)
+        self.cli("verify", self.snapshot)
+        error = self.drill("children", "1", success=False)
+        self.assertIn("foreign key violations", error)
+
+    def test_drill_requires_valid_snapshot_and_checksum(self):
+        self.cli("backup", self.source, self.snapshot)
+        self.checksum.write_text("0" * 64 + "\n")
+        self.assertIn("SHA-256 mismatch", self.drill("events", "1", success=False))
+        self.snapshot.write_bytes(b"corrupted")
+        self.checksum.write_text(hashlib.sha256(b"corrupted").hexdigest() + "\n")
+        self.drill("events", "1", success=False)
 
     def test_live_wal_snapshot_includes_only_committed_rows(self):
         with closing(sqlite3.connect(self.source)) as db:

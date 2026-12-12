@@ -14,7 +14,7 @@ from typing import Literal
 
 from apps.api.auth_deps import api_key_auth
 from apps.api.dependencies import get_org_id
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 router = APIRouter(
@@ -276,9 +276,73 @@ def _active(policies):
     )
 
 
+def _handoff(active, report):
+    """One decision for the UI and downstream tools, with no record or person IDs."""
+    result = {
+        "schema": "aldeci.handoff.v1",
+        "scope": "tenant_open_findings",
+        "status": "not_evaluated",
+        "reason": "no_approved_policy",
+    }
+    if not active:
+        return result
+    baseline = active.get("baseline")
+    result.update(
+        policy={
+            "version": active["version"],
+            "proposal_digest": active["digest"],
+            "reviewed_at": active["reviewed_at"],
+            "required_fields": active["rule"]["fields"],
+            "max_age_days": active["rule"]["max_age_days"],
+        },
+        current={
+            k: report[k]
+            for k in ("as_of", "total", "complete", "gaps", "counts", "snapshot")
+        },
+        approved_snapshot=active["snapshot"],
+        inputs_changed=active["snapshot"] != report["snapshot"],
+    )
+    if (
+        not baseline
+        or not active.get("reviewer")
+        or active["reviewer"] == active["author"]
+    ):
+        return dict(result, reason="approval_evidence_missing")
+    result["approval_baseline"] = {
+        k: baseline[k] for k in ("as_of", "total", "complete", "gaps", "counts")
+    }
+    if not report["total"]:
+        return dict(result, reason="no_open_records")
+    result["change"] = {
+        "total": report["total"] - baseline["total"],
+        "gaps": report["gaps"] - baseline["gaps"],
+        "counts": {
+            k: count - baseline["counts"][k] for k, count in report["counts"].items()
+        },
+    }
+    if report["gaps"]:
+        return dict(result, status="blocked", reason="metadata_gaps")
+    return dict(result, status="ready", reason="all_records_complete")
+
+
+@router.get("/handoff")
+def handoff(request: Request, response: Response, org: str = Depends(get_org_id)):
+    """Read the current metadata handoff decision, never a security verdict."""
+    _identity(request, org)
+    response.headers["Cache-Control"] = "private, no-store"
+    with _transaction() as db:
+        policies, _, _ = _ledger(db, org)
+        active = _active(policies)
+        report = (
+            _report(db, org, Rule.model_validate(active["rule"])) if active else None
+        )
+        return _handoff(active, report)
+
+
 @router.get("")
-def desk(request: Request, org: str = Depends(get_org_id)):
+def desk(request: Request, response: Response, org: str = Depends(get_org_id)):
     identity = _identity(request, org)
+    response.headers["Cache-Control"] = "private, no-store"
     with _transaction() as db:
         policies, seq, head = _ledger(db, org)
         active = _active(policies)
@@ -287,6 +351,9 @@ def desk(request: Request, org: str = Depends(get_org_id)):
             key=lambda p: p["reviewed_at"],
             reverse=True,
         )
+        report = (
+            _report(db, org, Rule.model_validate(active["rule"])) if active else None
+        )
         return {
             **identity,
             "active": active,
@@ -294,9 +361,8 @@ def desk(request: Request, org: str = Depends(get_org_id)):
             "history": decisions[:20],
             "events": seq,
             "ledger_head": head,
-            "report": _report(db, org, Rule.model_validate(active["rule"]))
-            if active
-            else None,
+            "report": report,
+            "handoff": _handoff(active, report),
         }
 
 
