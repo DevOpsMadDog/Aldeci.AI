@@ -43,6 +43,13 @@ check, not proof of provenance, tenant identity, review or freshness. An
 arbitrary file can be fabricated, and a valid receipt can be replayed.
 Keep the transfer inside a trusted job and fetch again for each handoff.
 
+For operator sign-off, record `policy.version`, `policy.proposal_digest`
+and `policy.reviewed_at` alongside the separate named approval record.
+Compare `approved_snapshot` with `current.snapshot`: a changed snapshot
+indicates new inputs, not automatically a failed rule. A fresh gate result
+still depends on current gaps and a nonempty inventory. Do not infer a
+reviewer's identity or a signature from the handoff JSON.
+
 ## Interpret the result
 
 The gate writes one JSON line, for example

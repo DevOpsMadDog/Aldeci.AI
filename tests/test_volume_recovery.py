@@ -13,6 +13,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy/onprem/volume_recovery.sh"
 SOURCE = "aldeci-onprem_state"
 TARGET = "aldeci-restore-run001_state"
+MARKER = ".aldeci-restore-complete"
 
 # Only these stubbed Docker calls are permitted. Execute the actual helper code
 # in the temporary volume directories so tests exercise real tar round trips.
@@ -67,17 +68,41 @@ elif args[0] == "run":
     assert args.count("--mount") == 1
     mount = args[args.index("--mount")+1]
     name = mount.split(",")[1].split("=")[1]
-    saving = args[-1] == "backup"
+    python = args[args.index("-I"):]
+    action, marker, *params = python[4:]
+    assert marker == ".aldeci-restore-complete"
+    saving = action == "backup"
     assert mount == f"type=volume,src={name},dst=/state,volume-nocopy" + (",readonly" if saving else "")
     assert saving == (name == "aldeci-onprem_state")
     assert ("--interactive" in args) != saving
-    assert args[-6] == "sha256:" + "f"*64
-    assert args[-5:-2] == ["-I", "-S", "-c"]
+    assert args[args.index("-I") - 1] == "sha256:" + "f"*64
+    assert python[:3] == ["-I", "-S", "-c"]
+    if not saving:
+        assert action == "restore" and params[0] == (base / "nonce").read_text()
     if mode == "helper-failure":
         print("private-diagnostic")
         sys.exit("private-diagnostic")
     os.chdir(store / name)
-    os.execv(sys.executable, [sys.executable, *args[-5:]])
+    if mode == "partial":
+        # End cleanly after one file. The resulting tar is readable, but does
+        # not contain the entire tree that the caller approved.
+        import io, subprocess, tarfile
+        data = sys.stdin.buffer.read()
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            first = next(item for item in archive if item.isfile())
+            end = first.offset_data + (first.size + 511) // 512 * 512
+        sys.exit(subprocess.run([sys.executable, *python], input=data[:end] + bytes(1024)).returncode)
+    if mode in ("data-sync-failure", "published-sync-failure"):
+        python[3] = '''
+import os
+real_sync = os.fsync
+def fail_sync(fd):
+    if %r == "data-sync-failure" or os.path.exists(".aldeci-restore-complete"):
+        raise OSError
+    real_sync(fd)
+os.fsync = fail_sync
+''' % mode + python[3]
+    os.execv(sys.executable, [sys.executable, *python])
 else:
     raise AssertionError(args[:2])
 """
@@ -153,16 +178,48 @@ class VolumeRecovery(unittest.TestCase):
         return files
 
     def test_full_round_trip_and_refusal_to_reuse_names(self):
+        os.utime(self.source, (1700000000, 1700000000))
         baseline = self.tree(self.source)
         digest = self.backup()
         self.cli("backup", self.archive)
         self.cli("restore", self.archive, digest, TARGET, ok=True)
-        self.assertEqual(self.tree(self.target), baseline)
+        nonce = (self.root / "nonce").read_bytes()
+        self.assertRegex(nonce, rb"^[0-9a-f]{32}\Z")
+        marker = self.target / MARKER
+        self.assertEqual(marker.read_bytes(), nonce)
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(marker.stat().st_uid, os.geteuid())
+        self.assertEqual(marker.stat().st_nlink, 1)
+        self.assertEqual(self.target.stat().st_mtime_ns, self.source.stat().st_mtime_ns)
+        restored = self.tree(self.target)
+        data = restored.copy()
+        del data[Path(MARKER)]
+        self.assertEqual(data, baseline)
         self.cli("restore", self.archive, digest, TARGET)
-        self.assertEqual(self.tree(self.target), baseline)
+        self.assertEqual(self.tree(self.target), restored)
         self.assertEqual(self.tree(self.source), baseline)
         self.assertEqual(self.calls.read_text().count("volume create"), 1)
         self.assertEqual(self.calls.read_text().count("run --rm"), 2)
+
+    def test_replica_marker_cannot_be_backed_up_or_supplied_by_archive(self):
+        (self.source / MARKER).write_bytes(b"a" * 32)
+        self.cli("backup", self.archive)
+        self.assertFalse(self.archive.exists())
+        with tarfile.open(self.archive, "w") as archive:
+            archive.add(self.source, arcname=".")
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.cli("restore", self.archive, digest, TARGET)
+        self.assertNotIn("volume create", self.calls.read_text())
+
+    def test_partial_stream_and_sync_errors_leave_no_completion_marker(self):
+        digest = self.backup()
+        for mode in ("partial", "data-sync-failure", "published-sync-failure"):
+            with self.subTest(mode=mode):
+                name = f"aldeci-restore-{mode}_state"
+                self.cli("restore", self.archive, digest, name, mode=mode)
+                target = self.target.parent / name
+                self.assertTrue((target / ".data" / "users.db").is_file())
+                self.assertFalse(os.path.lexists(target / MARKER))
 
     def test_backup_rejects_unsafe_conditions_and_partial_output(self):
         for mode in ("busy", "nonlocal", "wrong-image", "helper-failure"):
@@ -222,6 +279,7 @@ class VolumeRecovery(unittest.TestCase):
         digest = self.backup()
         self.cli("restore", self.archive, digest, TARGET, mode="helper-failure")
         self.assertTrue(self.target.is_dir())
+        self.assertFalse(os.path.lexists(self.target / MARKER))
         self.assertNotIn("volume rm", self.calls.read_text())
 
 

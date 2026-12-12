@@ -9,6 +9,7 @@ from http.client import HTTPConnection, HTTPException
 
 TIMEOUT = 5
 BODY_LIMIT = 65536
+RESTORE_VOLUME = re.compile(r"aldeci-restore-[a-z0-9][a-z0-9-]{0,39}_state")
 
 # Ask Docker for flags only, not full inspection records. Check both configured
 # and active port mappings: the exposed, unbound 8000/tcp entry is normal.
@@ -16,7 +17,7 @@ CONTAINER_FLAGS = """
 {{- $service := index .Config.Labels "com.docker.compose.service" -}}
 {{- $running := and .State.Running (eq $service "aldeci") -}}
 {{- $networks := .NetworkSettings.Networks -}}
-{{- $private := and (eq (len $networks) 1) (index $networks "aldeci-onprem_local") -}}
+{{- $private := and (eq (len $networks) 1) (index $networks "@PROJECT@_local") -}}
 {{- $unpublished := not (or .HostConfig.PublishAllPorts .HostConfig.PortBindings) -}}
 {{- range .NetworkSettings.Ports -}}
   {{- if . }}{{ $unpublished = false }}{{ end -}}
@@ -24,7 +25,7 @@ CONTAINER_FLAGS = """
 {{- $data := false -}}
 {{- $alias := false -}}
 {{- range .Mounts -}}
-  {{- if and (eq .Type "volume") (eq .Name "aldeci-onprem_state") .RW -}}
+  {{- if and (eq .Type "volume") (eq .Name "@PROJECT@_state") .RW -}}
     {{- if eq .Destination "/app/data" }}{{ $data = true }}{{ end -}}
     {{- if eq .Destination "/app/.fixops_data" }}{{ $alias = true }}{{ end -}}
   {{- end -}}
@@ -50,7 +51,7 @@ def docker(*args):
         return ""
 
 
-def engine_checks():
+def engine_checks(project):
     checks = {
         "single_service": False,
         "internal_network": False,
@@ -64,12 +65,14 @@ def engine_checks():
         "--filter",
         "status=running",
         "--filter",
-        "label=com.docker.compose.project=aldeci-onprem",
+        f"label=com.docker.compose.project={project}",
     )
     # A second container (even for a different service) makes this ambiguous.
     if not re.fullmatch("[0-9a-f]{64}", container):
         return checks
-    flags = docker("container", "inspect", "--format", CONTAINER_FLAGS, container)
+    # Only the fixed project or a validated restore prefix can reach this slot.
+    template = CONTAINER_FLAGS.replace("@PROJECT@", project)
+    flags = docker("container", "inspect", "--format", template, container)
     if not re.fullmatch(r"true( (true|false)){3}", flags):
         return checks
     _, private, unpublished, mounted = flags.split()
@@ -79,7 +82,7 @@ def engine_checks():
     checks["internal_network"] = (
         private == "true"
         and docker(
-            "network", "inspect", "--format", "{{.Internal}}", "aldeci-onprem_local"
+            "network", "inspect", "--format", "{{.Internal}}", f"{project}_local"
         )
         == "true"
     )
@@ -118,9 +121,16 @@ def app_live():
 
 
 def main():
-    if len(sys.argv) != 1:
+    args = sys.argv[1:]
+    if not args:
+        project = "aldeci-onprem"
+    elif (
+        len(args) == 2 and args[0] == "--restore" and RESTORE_VOLUME.fullmatch(args[1])
+    ):
+        project = args[1].removesuffix("_state")
+    else:
         return 2
-    checks = engine_checks()
+    checks = engine_checks(project)
     checks["app_live"] = app_live()
     html = fetch("/", "text/html")
     checks["ui_shell"] = b'id="root"' in html and b"<title>ALDECI" in html

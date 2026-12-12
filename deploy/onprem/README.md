@@ -126,13 +126,18 @@ python3 site_acceptance.py check "$SITE_DIR/site.json" --sha256 "$APPROVED_SHA25
 Expect 11 pending checks and exit 1, not a pass. Keep the original fields
 and criteria. For each completed item enter `status` (`pass` or `fail`),
 `owner` (local ID, 2 to 48 letters, digits, periods, hyphens or underscores,
-alphanumeric first), `date` (YYYY-MM-DD, not in the future) and a unique
+alphanumeric first, not `unknown`, `unassigned`, `pending`, `tbd` or `none`
+in any case), `date` (YYYY-MM-DD, not in the future) and a unique
 `evidence_ref` (`EV-` followed by 4 to 12 digits) from the local register.
 Do not put credentials, evidence payloads or customer records in this file.
 Re-run check after each decision. Exit 1 means incomplete or failed, 2 means
 invalid input, and 0 means all attestations are recorded as passes. This
 does not authenticate people, read evidence, verify the installation, or
 authorize production. Retain the signed site decisions separately.
+Assign a site release custodian for the form and journal and agree on
+retention before starting. Limit access to named operators. The journal stores
+timing and pass/fail values, not the diagnostic response; the form contains
+owner IDs and register references. Neither substitutes for the source evidence.
 
 ### Record continuous health
 

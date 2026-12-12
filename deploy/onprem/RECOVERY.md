@@ -1,5 +1,26 @@
 # ALDECI offline recovery
 
+## Size backup storage
+
+Estimate the largest full data backup during the retention window in bytes.
+Include anticipated growth. Compare against the **total** byte budget for
+archives and staging, not just free bytes after storing older backups.
+For example, the following uses illustrative counts of 7 daily, 4 weekly
+and 12 monthly full copies. Set both variables to site-approved values.
+
+```sh
+python3 retention.py --archive-bytes "$MAX_BACKUP_BYTES" --daily 7 --weekly 4 \
+  --monthly 12 --budget-bytes "$ARCHIVE_BUDGET_BYTES"
+```
+
+Exit 0 means the supplied budget covers all requested full copies plus two
+archive-sized working copies. Exit 1 reports a shortfall and 2 means invalid
+input, including a policy retaining no backups. No compression, deduplication
+or rotation overlap savings are assumed. This calculation cannot inspect
+available space or allocate storage. Check each filesystem separately and
+reserve additional space for the live volume, restored database, Docker
+image, filesystem overhead and site-required safety margin.
+
 ## Back up the entire stopped volume
 
 Use a maintenance window with exclusive control of the local Docker daemon.
@@ -39,31 +60,45 @@ export ALDECI_RESTORE_VOLUME=aldeci-restore-run001_state
 ```
 
 Stop immediately on failure. Quarantine any partially restored volume.
-After a successful restore use the following Bash commands with exactly
-the newly created volume. Never point the overlay at the original volume.
+Keep the original service, every other writer and any listener stopped.
+After a successful restore, start the recovered Console in the foreground.
+The name must be the new volume created by the preceding command, not
+the original volume. Do not run first login.
+
+```sh
+./serve-local.sh --restore "$ALDECI_RESTORE_VOLUME"
+```
+
+In a second operator terminal, export the same restore volume name. Run
+the check below and sign in locally at [the recovered Console](http://127.0.0.1:8000/)
+with the existing replacement password. Use the original site credentials,
+not newly generated ones. Verify the approval history and handoff in the
+Console against the backup-time values.
+
+```sh
+python3 health_report.py --restore "$ALDECI_RESTORE_VOLUME"
+```
+
+The launch checks a completion marker against the new volume label before
+opening the local listener. This is a completion check, not provenance.
+An archive from an earlier kit can be restored with the current tool only
+when its format and independently approved digest are supported. An
+already-extracted volume without the marker needs a fresh rehearsal, not
+a hand-written marker. Verify database integrity, counts, approved proposal,
+ledger head, inventory snapshot and gate decision. Record the restore time.
+This is an isolated recovery drill, not a production switch. A health response
+alone is insufficient.
+
+Stop the foreground listener first. Then use the same shell variable as for
+startup to stop the matching project without deleting the restored volume:
 
 ```bash
 (
   set -euo pipefail
   [[ $ALDECI_RESTORE_VOLUME =~ ^aldeci-restore-[a-z0-9][a-z0-9-]{0,39}_state$ ]]
-  label=$(docker volume inspect --format '{{index .Labels "org.aldeci.restore"}}' "$ALDECI_RESTORE_VOLUME")
-  [[ $label =~ ^[0-9a-f]{32}$ ]]
-  drill=(docker compose --env-file /dev/null -p "${ALDECI_RESTORE_VOLUME%_state}" -f compose.yml -f restore.compose.yml)
-  "${drill[@]}" config --quiet
-  "${drill[@]}" up -d --no-build --pull never --wait --wait-timeout 270
-  "${drill[@]}" exec -T aldeci curl -fsS http://127.0.0.1:8000/health
+  docker compose --env-file /dev/null -p "${ALDECI_RESTORE_VOLUME%_state}" \
+    -f compose.yml -f restore.compose.yml down
 )
-```
-
-This starts a separate private service, without a browser listener. It
-never reopens first login. Verify the state mount, database integrity,
-counts, approved proposal, ledger head, inventory snapshot and handoff
-decision against the backup-time baseline before any site-approved switch.
-Record the restore time. A health response alone is insufficient. Stop the
-drill without deleting data:
-
-```sh
-docker compose --env-file /dev/null -p aldeci-restore-run001 -f compose.yml -f restore.compose.yml down
 ```
 
 For upgrades, rehearse the new image against a copy only. For rollback,

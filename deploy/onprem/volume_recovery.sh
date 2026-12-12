@@ -30,15 +30,20 @@ from pathlib import Path
 
 SOURCE = "aldeci-onprem_state"
 LABEL = "org.aldeci.restore"
+MARKER = ".aldeci-restore-complete"
 USAGE = ("Usage: volume_recovery.sh backup NEW.tar | "
          "restore ARCHIVE.tar APPROVED_SHA256 aldeci-restore-NAME_state")
 
 # The helper runs instead of the image entrypoint, with just one volume mounted.
 # Explicit traversal rejects unsupported entries rather than silently skipping them.
 HELPER = """
-import os, sys, tarfile
+import hashlib, os, re, sys, tarfile, tempfile
+
+action, marker, *params = sys.argv[1:]
 
 def save(path):
+    if os.path.basename(path) == marker:
+        raise ValueError
     entry = archive.gettarinfo(path)
     if entry is None:
         raise ValueError
@@ -55,26 +60,75 @@ def save(path):
 def checked(entry, directory):
     # Apply containment checks but retain numeric ownership and original modes.
     tarfile.data_filter(entry, directory)
-    if entry.type not in (tarfile.REGTYPE, tarfile.DIRTYPE):
+    if os.path.basename(entry.name) == marker or entry.type not in (
+        tarfile.REGTYPE, tarfile.DIRTYPE
+    ):
         raise ValueError
     return entry
 
-if sys.argv[1] == 'backup':
+class Feed:
+    # A broken pipe at a member boundary can look like a complete shorter tar.
+    # Require every byte of the approved stream, including its end padding.
+    def __init__(self):
+        self.digest = hashlib.sha256()
+
+    def read(self, size):
+        block = sys.stdin.buffer.read(size)
+        self.digest.update(block)
+        return block
+
+def finish(nonce):
+    root = os.stat('.')
+    directory = os.open('.', os.O_RDONLY | os.O_DIRECTORY)
+    published = False
+    try:
+        # A hard link publishes all 32 bytes at once, without replacing a file.
+        with tempfile.NamedTemporaryFile(dir='.') as staged:
+            os.fchmod(staged.fileno(), 0o600)
+            staged.write(nonce.encode('ascii'))
+            staged.flush()
+            os.fsync(staged.fileno())
+            os.link(staged.name, marker)
+            published = True
+        os.utime(directory, ns=(root.st_atime_ns, root.st_mtime_ns))
+        os.fsync(directory)
+    except BaseException:
+        if published:
+            os.unlink(marker)
+            os.fsync(directory)
+        raise
+    finally:
+        os.close(directory)
+
+if action == 'backup':
     with tarfile.open(fileobj=sys.stdout.buffer, mode='w|') as archive:
         save('.')
 else:
-    if os.listdir('.'):
+    nonce, expected = params
+    if action != 'restore' or not re.fullmatch('[0-9a-f]{32}', nonce) or os.listdir('.'):
         raise ValueError
-    with tarfile.open(fileobj=sys.stdin.buffer, mode='r|') as archive:
+    feed = Feed()
+    with tarfile.open(fileobj=feed, mode='r|') as archive:
         # Tarfile otherwise treats some ownership and mode errors as nonfatal.
         archive.errorlevel = 2
         archive.extractall(numeric_owner=True, filter=checked)
-        for entry in archive.getmembers():
+        # Parent-first archives are synced in reverse, with the volume root last.
+        for entry in reversed(archive.getmembers()):
             actual = os.stat(entry.name, follow_symlinks=False)
             if (actual.st_uid, actual.st_gid, actual.st_mode & 0o7777) != (
                 entry.uid, entry.gid, entry.mode
             ) or (entry.isfile() and actual.st_size != entry.size):
                 raise ValueError
+            fd = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    while feed.read(1024 * 1024):
+        pass
+    if feed.digest.hexdigest() != expected:
+        raise ValueError
+    finish(nonce)
 """
 
 
@@ -102,7 +156,7 @@ def local(name):
     idle(name)
 
 
-def helper(name, stream, action):
+def helper(name, stream, action, *params):
     saving = action == "backup"
     mount = f"type=volume,src={name},dst=/state,volume-nocopy"
     docker(
@@ -110,7 +164,8 @@ def helper(name, stream, action):
         "--log-driver=none", "--read-only", "--user=0:0", "--workdir=/state",
         "--mount", mount + (",readonly" if saving else ""),
         *([] if saving else ["--interactive"]),
-        "--entrypoint=/usr/local/bin/python3", image_id, "-I", "-S", "-c", HELPER, action,
+        "--entrypoint=/usr/local/bin/python3", image_id, "-I", "-S", "-c", HELPER,
+        action, MARKER, *params,
         stdin=subprocess.DEVNULL if saving else stream,
         stdout=stream if saving else subprocess.DEVNULL,
     )
@@ -129,6 +184,7 @@ def validate(stream):
                 require(name == "." and directory, "Missing volume root.")
             else:
                 parent, _, leaf = name.rpartition("/")
+                require(leaf != MARKER, "Reserved restore marker in archive.")
                 require(seen.get(parent) and leaf not in ("", ".", ".."),
                         "Unexpected archive path.")
             require(name not in seen and not item.issparse() and not item.linkname
@@ -187,7 +243,7 @@ def restore(path, expected, name):
         label = docker("volume", "inspect", "--format", '{{index .Labels "' + LABEL + '"}}', name)
         require(label == nonce, "Cannot confirm a newly created volume; inspect manually.")
         local(name)
-        helper(name, staged, "restore")
+        helper(name, staged, "restore", nonce, expected)
     print("Restored isolated volume:", name)
 
 

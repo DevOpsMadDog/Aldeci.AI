@@ -374,10 +374,19 @@ jobs:
           docker run --rm --pull=never --network none --user 0 --entrypoint /bin/sh \
             -v aldeci-onprem_state:/original:ro -v "$ALDECI_RESTORE_VOLUME:/restored:ro" "$ALDECI_IMAGE" \
             -ec 'test -f /original/users.db && cmp /original/users.db /restored/users.db'
-          "${restored[@]}" up -d --no-build --pull never --wait --wait-timeout 270
+          ./serve-local.sh --restore "$ALDECI_RESTORE_VOLUME" > "$RUNNER_TEMP/restored-startup.log" &
+          listener=$!
+          deadline=$((SECONDS + 300))
+          until grep -q 'ALDECI is ready' "$RUNNER_TEMP/restored-startup.log"; do
+            kill -0 "$listener"
+            (( SECONDS < deadline )) || exit 1
+            sleep 1
+          done
+          python3 health_report.py --restore "$ALDECI_RESTORE_VOLUME"
+          curl -fsS http://127.0.0.1:8000/console/metadata | grep 'id="root"'
           mounted=$(docker inspect --format '{{range .Mounts}}{{println .Name}}{{end}}' "$("${restored[@]}" ps -q aldeci)")
           test "$mounted" = "$(printf '%s\n%s' "$ALDECI_RESTORE_VOLUME" "$ALDECI_RESTORE_VOLUME")"
-          "${restored[@]}" exec -T -e ALDECI_DISPOSABLE_QA_PASSWORD aldeci python - restored < "$probe" | tee "$RUNNER_TEMP/restored-check"
+          python3 "$probe" restored | tee "$RUNNER_TEMP/restored-check"
           grep '^Verified ' "$RUNNER_TEMP/first-check" > "$RUNNER_TEMP/expected"
           grep '^Verified ' "$RUNNER_TEMP/restored-check" > "$RUNNER_TEMP/actual"
           cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"

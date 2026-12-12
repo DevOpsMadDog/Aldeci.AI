@@ -27,6 +27,7 @@ FILES = (
     "package_release.py",
     "handoff_gate.py",
     "health_report.py",
+    "retention.py",
     "site_acceptance.py",
     "site_checks.json",
     "soak.py",

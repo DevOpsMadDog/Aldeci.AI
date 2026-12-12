@@ -26,6 +26,7 @@ FILES = {
     "volume_recovery.sh",
     "handoff_gate.py",
     "health_report.py",
+    "retention.py",
     "site_acceptance.py",
     "site_checks.json",
     "soak.py",

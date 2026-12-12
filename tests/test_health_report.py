@@ -43,6 +43,7 @@ class HealthReportTest(unittest.TestCase):
     def run_report(
         self,
         *,
+        restore=None,
         container=CONTAINER,
         flags="true true true true",
         internal="true",
@@ -50,6 +51,9 @@ class HealthReportTest(unittest.TestCase):
         ui=None,
         failed=(),
     ):
+        project = restore or "aldeci-onprem"
+        args = ["--restore", restore + "_state"] if restore else []
+
         def run(command, **kwargs):
             self.assertEqual(
                 command[:3], ["docker", "--host", "unix:///var/run/docker.sock"]
@@ -59,13 +63,19 @@ class HealthReportTest(unittest.TestCase):
             self.assertTrue(kwargs["check"])
             self.assertEqual(kwargs["timeout"], 5)
             if command[3] == "ps":
-                self.assertIn("label=com.docker.compose.project=aldeci-onprem", command)
+                self.assertIn(f"label=com.docker.compose.project={project}", command)
                 self.assertIn("status=running", command)
                 value = container
             elif command[3] == "container":
                 self.assertEqual(command[4:6], ["inspect", "--format"])
                 self.assertEqual(command[-1], CONTAINER)
                 self.assertNotIn(".Env", command[6])
+                self.assertIn(f'index $networks "{project}_local"', command[6])
+                self.assertIn(f'eq .Name "{project}_state"', command[6])
+                self.assertIn('eq .Destination "/app/data"', command[6])
+                self.assertIn('eq .Destination "/app/.fixops_data"', command[6])
+                if restore:
+                    self.assertNotIn("aldeci-onprem", command[6])
                 value = flags
             else:
                 self.assertEqual(
@@ -75,7 +85,7 @@ class HealthReportTest(unittest.TestCase):
                         "inspect",
                         "--format",
                         "{{.Internal}}",
-                        "aldeci-onprem_local",
+                        f"{project}_local",
                     ],
                 )
                 value = internal
@@ -88,7 +98,7 @@ class HealthReportTest(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
-            patch.object(report.sys, "argv", [str(SCRIPT)]),
+            patch.object(report.sys, "argv", [str(SCRIPT), *args]),
             patch.object(report.subprocess, "run", side_effect=run),
             patch.object(report, "HTTPConnection", side_effect=[api, ui]) as connect,
             redirect_stdout(stdout),
@@ -108,6 +118,21 @@ class HealthReportTest(unittest.TestCase):
 
     def test_healthy_and_only_allowlisted_booleans(self):
         self.run_report()
+
+    def test_restore_uses_matching_project_network_and_volume(self):
+        for name in ("run001", "1", "a-" + "9" * 38):
+            with self.subTest(name=name):
+                self.run_report(restore="aldeci-restore-" + name)
+
+    def test_restore_reports_missing_or_misconfigured_state(self):
+        project = "aldeci-restore-run001"
+        self.run_report(restore=project, container="", failed=ENGINE)
+        self.run_report(
+            restore=project,
+            flags="true true false false",
+            internal="false",
+            failed={"internal_network", "unpublished_ports", "state_mounted"},
+        )
 
     def test_absent_ambiguous_or_wrong_service(self):
         for container in ("", CONTAINER + "\n" + "b" * 64, "unexpected details"):
@@ -154,8 +179,25 @@ class HealthReportTest(unittest.TestCase):
         api.getresponse.return_value.__enter__.return_value.read.assert_not_called()
 
     def test_does_not_accept_destinations_or_echo_arguments(self):
+        for args in (
+            ["private details"],
+            ["--restore"],
+            ["--restore", "aldeci-onprem_state"],
+            ["--restore", "aldeci-restore-_state"],
+            ["--restore", "aldeci-restore--name_state"],
+            ["--restore", "aldeci-restore-Run001_state"],
+            ["--restore", "aldeci-restore-run.001_state"],
+            ["--restore", "aldeci-restore-run001_state\n"],
+            ["--restore", "aldeci-restore-" + "x" * 41 + "_state"],
+            ["--restore", "aldeci-restore-run001_state", "extra"],
+            ["--other", "aldeci-restore-run001_state"],
+        ):
+            with self.subTest(args=args):
+                self.assert_rejected(args)
+
+    def assert_rejected(self, args):
         with (
-            patch.object(report.sys, "argv", [str(SCRIPT), "private details"]),
+            patch.object(report.sys, "argv", [str(SCRIPT), *args]),
             patch.object(report, "engine_checks") as engine,
             patch.object(report, "HTTPConnection") as connect,
             redirect_stdout(io.StringIO()) as out,
