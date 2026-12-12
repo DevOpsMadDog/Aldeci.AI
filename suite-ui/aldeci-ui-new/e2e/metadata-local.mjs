@@ -358,6 +358,77 @@ try {
   await reviewer.getByText("Rejected", { exact: true }).waitFor();
   await reviewer.getByText("Active report · v2", { exact: true }).waitFor();
   assert.deepEqual(decisions, [[1, "approved"], [2, "approved"], [3, "rejected"]]);
+  for (const width of [1440, 375]) {
+    await reader.setViewportSize({ width, height: 940 });
+    await reader.goto(host + "/console/overview");
+    await click(reader, "Open evidence map");
+    await reader.getByRole("heading", { name: "Evidence map", exact: true }).waitFor();
+    const rows = reader.locator(".lm-row");
+    const unowned = rows.filter({ hasText: /inventory.*qa-asset.*Unassigned.*4,900/ });
+    const total = reader.locator(".lm-metrics div").filter({ hasText: "Open records" }).locator("dd");
+    const fits = async () => {
+      assert(await reader.evaluate((expected) =>
+        innerWidth === expected && document.documentElement.scrollWidth <= innerWidth, width),
+      `Evidence map overflow or incorrect viewport at ${width}px`);
+    };
+    const allGroups = async () => {
+      await reader.locator(".lm-state").filter({ hasText: /^2 groups\b/ }).waitFor();
+      assert.equal(await total.innerText(), "10,000");
+      assert.equal(await rows.count(), 2);
+      await rows.filter({ hasText: /inventory.*qa-asset.*ops.*5,100/ }).waitFor();
+      await unowned.waitFor();
+      await fits();
+    };
+    await allGroups();
+    if (process.env.ALDECI_QA_CAPTURE_DIR) {
+      await reader.evaluate(async () => {
+        await document.fonts.ready;
+        document.activeElement?.blur();
+        window.scrollTo(0, 0);
+      });
+      await reader.screenshot({
+        path: join(process.env.ALDECI_QA_CAPTURE_DIR,
+          width === 375 ? "ALDECI-Evidence-Map-Mobile.png" : "ALDECI-Evidence-Map.png"),
+        animations: "disabled",
+        fullPage: true,
+      });
+    }
+    const unassigned = reader.getByRole("checkbox", { name: "Unassigned only", exact: true });
+    await unassigned.check();
+    const chain = reader.getByRole("figure", { name: "Accountability chain for the selected group" });
+    await chain.getByText("Owner not recorded", { exact: true }).waitFor();
+    await chain.getByText("4,900 records", { exact: true }).waitFor();
+    await unowned.waitFor();
+    assert.equal(await rows.count(), 1);
+    assert.equal(await total.innerText(), "4,900");
+    await fits();
+    const download = reader.waitForEvent("download");
+    await click(reader, "Export selected group");
+    const json = await readFile(await (await download).path(), "utf8");
+    const summary = JSON.parse(json);
+    assert(!/qa-\d{5}/.test(json));
+    const last_seen = summary.group.last_seen;
+    assert(last_seen === null || typeof last_seen === "string");
+    assert.equal(typeof summary.as_of, "string");
+    assert(Number.isFinite(Date.parse(summary.as_of)));
+    assert.deepEqual(summary, {
+      schema: "aldeci.evidence-group.v1",
+      as_of: summary.as_of,
+      group: { source: "inventory", asset: "qa-asset", owner: null, records: 4900, last_seen },
+    });
+    const search = reader.getByRole("searchbox", {
+      name: "Search reporting tools, assets or owners", exact: true,
+    });
+    await search.fill("no-such-qa-asset");
+    await search.press("Enter");
+    await reader.getByText("No matching records", { exact: true }).waitFor();
+    await fits();
+    await click(reader, "Clear filters");
+    await allGroups();
+    assert.equal(await search.inputValue(), "");
+    assert.equal(await unassigned.isChecked(), false);
+  }
+  console.log("Evidence map: desktop and mobile groups, aggregate-only export, search and reset passed.");
   assert.deepEqual(failures, []);
   console.log(
     "Metadata acceptance: 10,000 records, three roles, mobile, filtered pages, reload, bounded export, baseline, version reuse and rejection passed.",

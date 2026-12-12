@@ -9,6 +9,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 ORIGIN = "http://127.0.0.1:8000"
 OPENER = build_opener(ProxyHandler({}))
 DESK = "/api/v1/findings/console/metadata"
+LINEAGE = "/api/v1/findings/console/lineage"
 RECORDS = "/api/v1/security-findings/findings"
 
 
@@ -84,6 +85,10 @@ def prepare_handoff(admin):
     )
     before = request(reader, DESK + "/handoff")
     assert before["status"] == "blocked" and before["current"]["gaps"] == 1
+    missing = request(reader, LINEAGE + "?unassigned=true&q=qa-queue")
+    assert missing["total"] == missing["groups"] == missing["unassigned"] == 1
+    assert missing["rows"][0]["owner"] is None
+    assert missing["rows"][0]["source"] == "custom"
     updated = request(
         writer,
         RECORDS + "/" + entry["id"] + "/status",
@@ -96,6 +101,7 @@ def prepare_handoff(admin):
     assert after["status"] == "ready"
     assert after["approved_snapshot"] == before["approved_snapshot"]
     assert after["policy"]["proposal_digest"] == proposal["digest"]
+    assert request(reader, LINEAGE + "?unassigned=true")["total"] == 0
     print("Fresh inventory, independent approval and blocked-to-ready handoff verified")
 
 
@@ -111,6 +117,13 @@ def verify_handoff(admin):
     assert gate["approval_baseline"]["gaps"] == 1
     assert gate["current"]["total"] == gate["current"]["complete"] == 1
     assert gate["change"]["gaps"] == -1
+    evidence = request(admin, LINEAGE)
+    assert evidence["groups"] == evidence["total"] == evidence["owners"] == 1
+    assert evidence["unassigned"] == 0
+    (row,) = evidence["rows"]
+    assert row["source"] == "custom" and row["asset"] == "qa-queue"
+    assert row["owner"] == "operations" and row["records"] == 1
+    print("Verified evidence map: one owned group")
     print("Verified policy ledger head:", desk["ledger_head"])
     print("Verified approved proposal:", gate["policy"]["proposal_digest"])
     print("Verified inventory snapshot:", gate["current"]["snapshot"])

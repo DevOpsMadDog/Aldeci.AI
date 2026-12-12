@@ -14,6 +14,7 @@ from typing import Literal
 
 from apps.api.auth_deps import api_key_auth
 from apps.api.dependencies import get_org_id
+from core.record_labels import MISSING_LABELS
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -25,7 +26,6 @@ router = APIRouter(
 log = logging.getLogger(__name__)
 _TEXT = r"^[A-Za-z0-9][A-Za-z0-9 .,:_()-]*$"
 _HEX = r"^[0-9a-f]{64}$"
-_MISSING = {"", "unknown", "none", "unassigned", "null", "n/a", "-"}
 _REVIEWERS = {"admin", "org_admin", "super_admin"}
 _AUTHORS = _REVIEWERS | {"security_analyst", "analyst"}
 _PAGE_SIZE = 25
@@ -154,7 +154,7 @@ def _report(db, org, rule, *, page=None):
         missing = [
             field
             for field in rule.fields
-            if str(row[field] or "").strip().lower() in _MISSING
+            if str(row[field] or "").strip().lower() in MISSING_LABELS
         ]
         issue = _age_issue(row["last_seen"], now, cutoff)
         if issue:

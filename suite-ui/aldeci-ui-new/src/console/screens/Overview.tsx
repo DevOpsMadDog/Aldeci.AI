@@ -229,9 +229,16 @@ export function OverviewScreen() {
               before it takes effect.
             </p>
           </div>
-          <button className="al-link" onClick={() => go("metadata")}>
-            Open metadata quality <ArrowRight size={16} aria-hidden />
-          </button>
+          <div className="al-evidence-links">
+            {available.includes("lineage") && (
+              <button className="al-link" onClick={() => go("lineage")}>
+                Open evidence map <ArrowRight size={16} aria-hidden />
+              </button>
+            )}
+            <button className="al-link" onClick={() => go("metadata")}>
+              Open metadata quality <ArrowRight size={16} aria-hidden />
+            </button>
+          </div>
         </section>
       )}
       <Resolve

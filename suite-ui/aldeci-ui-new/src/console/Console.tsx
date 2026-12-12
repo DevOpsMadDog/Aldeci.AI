@@ -21,6 +21,7 @@ import {
   Search,
   Terminal,
   LayoutDashboard,
+  Workflow,
   Inbox,
   FileInput,
   Scale,
@@ -39,6 +40,7 @@ import { useAuth } from "@/lib/auth";
 
 import { API_BASE } from "./api";
 import { OverviewScreen } from "./screens/Overview";
+import { LineageScreen } from "./screens/Lineage";
 import { configuredAssets, Scope, type Filters } from "./portfolio";
 import "./console.css";
 import { SignIn } from "./SignIn";
@@ -63,6 +65,7 @@ import { TriageScreen } from "./screens/Triage";
 
 const SCREENS: Record<string, () => ReactElement> = {
   overview: OverviewScreen,
+  lineage: LineageScreen,
   ingest: IngestScreen,
   triage: TriageScreen,
   decide: DecideScreen,
@@ -179,7 +182,7 @@ function ConsoleShell() {
           <Sidebar flows={visible} activeId={flowId} onSelect={go} />
 
           <main className="min-w-0 flex-1">
-            {active && flowId !== "overview" && (
+            {active && flowId !== "overview" && flowId !== "lineage" && (
               <header className="al-heading mb-5">
                 <h1 className="text-[19px] font-medium tracking-tight text-slate-100">{active.label}</h1>
                 <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-slate-500">{active.purpose}</p>
@@ -304,6 +307,7 @@ function Sidebar({
 }) {
   const icons: Record<string, LucideIcon> = {
     overview: LayoutDashboard,
+    lineage: Workflow,
     ingest: FileInput,
     triage: Inbox,
     decide: Scale,
@@ -330,7 +334,7 @@ function Sidebar({
         ))}
       </select>
       {[
-        { name: "Workspace", ids: ["overview", "triage", "decide", "ingest"] },
+        { name: "Workspace", ids: ["overview", "lineage", "triage", "decide", "ingest"] },
         { name: "Governance", ids: ["comply", "metadata", "prove", "declare"] },
         { name: "Platform", ids: ["connect", "operate", "coverage"] },
       ].map((group) => {

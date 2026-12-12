@@ -55,6 +55,15 @@ export const FLOWS: Flow[] = [
     hotkey: "0",
   },
   {
+    id: "lineage",
+    label: "Evidence map",
+    purpose: "See which tools supplied open records, which assets they describe and who owns the next step.",
+    keywords: ["lineage", "ownership", "assignee", "source", "provenance", "unassigned"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/lineage"],
+    hotkey: "e",
+  },
+  {
     id: "ingest",
     label: "Bring findings in",
     purpose: "Upload scanner output or connect a source. Nothing else works until this does.",

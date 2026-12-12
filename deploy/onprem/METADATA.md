@@ -5,6 +5,39 @@ local open records have enough information for a handoff. A missing assignment
 describes the record, not the organization's actual ownership. The workflow
 does not contact the assets, execute user input or change source records.
 
+## Trace incoming evidence
+
+Under **Workspace > Evidence map**, select a group to see the reporting tool,
+asset and owner labels supplied on open records. The same view is available
+from **Security overview > Open evidence map**. It covers the whole
+authenticated tenant, not just selected portfolio assets. This is a record of
+who supplied what and where an assignment is missing, not a diagram of
+network connections or a claim that an owner accepted responsibility.
+
+Use **Unassigned only** to isolate records without a meaningful owner label.
+Like the approval rule, the map treats blanks and the placeholders `unknown`,
+`none`, `unassigned`, `null`, `n/a` and `-` as missing, ignoring case and
+surrounding whitespace for all three labels.
+Search for part of a tool, asset or owner label and press Enter. Counts apply
+to all matching records, not just the current page. A group is an exact
+combination of three trimmed labels. Empty fields stay unknown. The observation
+time is the latest valid recorded time in that group, not a guarantee that
+all records are current. Select **Refresh** after a source correction.
+
+**Export selected group** downloads a local JSON summary with the labels,
+count, latest observation and evaluation time. The file contains no row IDs
+or individual findings, but asset and owner names can still be sensitive.
+Keep it under site controls. It is not signed and is not a release decision.
+**Review tenant rules** opens the independent metadata workflow. Filtering
+the map never changes the scope of the policy or the handoff gate.
+
+The authenticated, read-only API is `GET /api/v1/findings/console/lineage`
+with `read:findings`. Optional query parameters: `q` (up to 120 characters),
+`unassigned` (boolean), `limit` (1–100, default 25) and `offset` (group index,
+starting at zero). Keep identifiers in trusted logs only, including access
+logs that record search terms. An unavailable store is an error, not a
+successful zero-count response.
+
 ## Accounts
 
 Use site-managed identities with a stable unique user ID and the same tenant as

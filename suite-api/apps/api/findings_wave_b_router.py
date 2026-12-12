@@ -40,14 +40,15 @@ the missing capability. **No mock data is ever returned.**
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
 
-from apps.api.auth_deps import api_key_auth
+from apps.api.auth_deps import api_key_auth, require_scope
 from apps.api.console_portfolio import router as portfolio_router
 from apps.api.dependencies import get_org_id
 from apps.api.metadata_quality import router as metadata_router
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,35 @@ def _findings_engine() -> Any:
             engine = SecurityFindingsEngine()
             _engines["findings"] = engine
         return engine
+
+
+@router.get(
+    "/api/v1/findings/console/lineage",
+    dependencies=[Depends(api_key_auth), Depends(require_scope("read:findings"))],
+)
+def record_lineage(
+    response: Response,
+    org_id: str = Depends(get_org_id),
+    q: str = Query("", max_length=120),
+    unassigned: bool = Query(False),
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=2147483647),
+) -> dict[str, Any]:
+    """Group open records by their imported source, asset and owner labels."""
+    from core.record_lineage import read_lineage
+    from core.security_findings_engine import _default_db
+
+    # The engine constructor creates tables and backfills rows on cold start.
+    # Reuse its configured path without initializing it for a read-only request.
+    with _engine_lock:
+        engine = _engines.get("findings")
+        path = engine.db_path if engine is not None else _default_db()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return read_lineage(path, org_id, q, unassigned, limit, offset)
+    except sqlite3.Error as exc:
+        logger.error("Record lineage unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "Record metadata unavailable.") from exc
 
 
 def _scoring_engine() -> Any:
