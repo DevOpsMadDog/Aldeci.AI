@@ -204,7 +204,7 @@ export function DecideScreen() {
                         <td className="px-4 py-2.5">
                           <Verdict verdict={f.exploitability} confidence={f.exploitability_confidence} />
                         </td>
-                        <td className="px-4 py-2.5"><Mono>{f.cve_id ?? "—"}</Mono></td>
+                        <td className="px-4 py-2.5"><Mono>{f.cve_id || "—"}</Mono></td>
                         <td className="px-4 py-2.5 text-[12px] text-slate-400">
                           {f.reachability_verdict ?? "unavailable"}
                         </td>

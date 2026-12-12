@@ -195,9 +195,9 @@ export function TriageScreen() {
                           <Verdict verdict={f.exploitability} confidence={f.exploitability_confidence} />
                         </td>
                         <td className="max-w-sm truncate px-4 py-2.5 text-[13px] text-slate-200">
-                          {f.title ?? "—"}
+                          {f.title || "—"}
                         </td>
-                        <td className="px-4 py-2.5"><Mono>{f.cve_id ?? "—"}</Mono></td>
+                        <td className="px-4 py-2.5"><Mono>{f.cve_id || "—"}</Mono></td>
                         {/*
                           WHY the verdict says what it says. "Exploited" resting
                           on the CISA catalogue is a different claim from one
@@ -212,7 +212,7 @@ export function TriageScreen() {
                         <td className="px-4 py-2.5">
                           <Evidence epss={f.epss_score} kev={f.kev_listed} />
                         </td>
-                        <td className="px-4 py-2.5"><Mono>{f.package_name ?? f.asset_id ?? "—"}</Mono></td>
+                        <td className="px-4 py-2.5"><Mono>{f.package_name || f.asset_id || "—"}</Mono></td>
                         <td className="px-4 py-2.5"><Severity level={f.severity} /></td>
                         <td className="px-4 py-2.5 text-[12px] text-slate-400">{f.status ?? "open"}</td>
                       </tr>

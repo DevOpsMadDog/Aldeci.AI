@@ -1,7 +1,9 @@
 /**
  * The console shell: eight flows, a command palette, and a persona lens.
  *
- * No login. The key comes from configuration — see console/api.ts for why.
+ * Gated by SignIn unless a credential is already present (stored session or
+ * VITE_API_KEY for single-operator installs). The API enforces authorization on
+ * every request; the gate exists because a production bundle carries no key.
  *
  * Navigation is by JOB, not by subsystem. The previous surface had ~300 pages
  * because every engine earned a page, so the product's shape mirrored its
@@ -14,10 +16,13 @@
  */
 
 import { Command } from "cmdk";
-import { Boxes, ChevronRight, Search, Terminal } from "lucide-react";
+import { Boxes, ChevronRight, LogOut, Search, Terminal } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 
+import { useAuth } from "@/lib/auth";
+
 import { API_BASE } from "./api";
+import { SignIn } from "./SignIn";
 import { FLOWS, PERSONAS, flowsFor, type Flow, type Persona } from "./flows";
 
 /** Read the flow out of /console/<id>, falling back to the queue. */
@@ -48,6 +53,12 @@ const SCREENS: Record<string, () => ReactElement> = {
 };
 
 export default function Console() {
+  const { isAuthenticated } = useAuth();
+  if (!isAuthenticated) return <SignIn />;
+  return <ConsoleShell />;
+}
+
+function ConsoleShell() {
   const [flowId, setFlowId] = useState<string>(flowIdFromUrl);
   const [persona, setPersona] = useState<Persona | "all">("all");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -181,8 +192,32 @@ function TopBar({
         {/* Where the numbers come from. An operator should never have to guess
             which deployment they are looking at. */}
         <span className="hidden font-mono text-[10px] text-slate-600 lg:inline">{API_BASE}</span>
+
+        <Identity />
       </div>
     </header>
+  );
+}
+
+/** Who the API says you are. Shown verbatim — the client never upgrades a role. */
+function Identity() {
+  const { user, logout } = useAuth();
+  if (!user) return null;
+  const name = user.email || [user.first_name, user.last_name].filter(Boolean).join(" ") || user.id;
+  return (
+    <div className="flex items-center gap-2 border-l border-white/8 pl-4 text-[11px]">
+      <span className="text-slate-300">{name}</span>
+      <span className="rounded border border-white/10 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-500">
+        {user.role}
+      </span>
+      <button
+        onClick={logout}
+        title="Sign out"
+        className="rounded p-1 text-slate-500 transition hover:bg-white/[0.04] hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/40"
+      >
+        <LogOut className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }
 

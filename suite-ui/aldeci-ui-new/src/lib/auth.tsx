@@ -50,7 +50,13 @@ const DEV_BYPASS_USER: AuthUser = {
 export function isDevBypassActive(): boolean {
   // Strictly Vite dev mode only. import.meta.env.DEV === false in prod builds,
   // so this function always returns false in production — no runtime escape.
-  return import.meta.env.DEV === true;
+  //
+  // And opt-in even in dev (VITE_DEV_AUTH_BYPASS=1). When it was on by default,
+  // every local session — and every AI agent or Playwright run against
+  // `npm run dev` — saw an invented admin ("dev@verify") on a pinned tenant
+  // with no credential, so screens 401'd or showed another tenant's data and
+  // looked synthetic. Local dev now signs in like production does.
+  return import.meta.env.DEV === true && import.meta.env.VITE_DEV_AUTH_BYPASS === "1";
 }
 
 function ensureDevBypassOrg() {

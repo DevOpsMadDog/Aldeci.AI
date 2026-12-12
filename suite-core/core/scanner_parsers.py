@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional
 # so that even fallback code paths are safe.
 try:
     import defusedxml
+
     defusedxml.defuse_stdlib()
 except ImportError:
     pass  # defusedxml not installed — regex stripping in _parse_xml_safe provides defense
@@ -68,6 +69,7 @@ def _emit_event(event_type: str, payload: Dict[str, Any]) -> None:
         try:
             import asyncio
             import inspect
+
             if inspect.iscoroutine(result):
                 try:
                     loop = asyncio.get_running_loop()
@@ -84,14 +86,15 @@ def _emit_event(event_type: str, payload: Dict[str, Any]) -> None:
 # Try to import from the ingestion module for tight integration
 # ---------------------------------------------------------------------------
 try:
+    from apps.api.ingestion import FindingType  # noqa: F401
     from apps.api.ingestion import (
         BaseNormalizer,
         FindingSeverity,
-        FindingType,  # noqa: F401
         NormalizerConfig,
         SourceFormat,
         UnifiedFinding,
     )
+
     _INGESTION_AVAILABLE = True
 except ImportError:
     _INGESTION_AVAILABLE = False
@@ -138,12 +141,15 @@ def _parse_xml_safe(data: bytes) -> Optional[ET.Element]:
     - Catches all parse errors gracefully
     """
     if len(data) > _MAX_XML_SIZE:
-        logger.warning("XML data exceeds size limit (%d > %d bytes)", len(data), _MAX_XML_SIZE)
+        logger.warning(
+            "XML data exceeds size limit (%d > %d bytes)", len(data), _MAX_XML_SIZE
+        )
         return None
     try:
         # Prefer defusedxml for hardened XML parsing (blocks XXE, billion-laughs, DTD)
         try:
             from defusedxml.ElementTree import fromstring as _safe_fromstring
+
             return _safe_fromstring(data)
         except ImportError:
             pass  # defusedxml not installed — use regex-based stripping below
@@ -153,15 +159,18 @@ def _parse_xml_safe(data: bytes) -> Optional[ET.Element]:
         # Strip DOCTYPE to prevent XXE (external entity injection)
         # This removes <!DOCTYPE ...> declarations including inline DTDs
         import re as _re
+
         text = _re.sub(
-            r'<!DOCTYPE[^>\[]*(\[[^\]]*\])?\s*>',
-            '',
+            r"<!DOCTYPE[^>\[]*(\[[^\]]*\])?\s*>",
+            "",
             text,
             flags=_re.IGNORECASE | _re.DOTALL,
         )
         # Also strip any remaining entity declarations
-        text = _re.sub(r'<!ENTITY[^>]*>', '', text, flags=_re.IGNORECASE)
-        return ET.fromstring(text)  # noqa: B314 — defusedxml.defuse_stdlib() called at module load  # nosec
+        text = _re.sub(r"<!ENTITY[^>]*>", "", text, flags=_re.IGNORECASE)
+        return ET.fromstring(
+            text
+        )  # noqa: B314 — defusedxml.defuse_stdlib() called at module load  # nosec
     except (ET.ParseError, ValueError, OverflowError):
         return None
 
@@ -181,7 +190,9 @@ def _parse_json_safe(data: bytes) -> Optional[Any]:
     handle None gracefully.  Never raises.
     """
     if len(data) > _MAX_JSON_SIZE:
-        logger.warning("JSON data exceeds size limit (%d > %d bytes)", len(data), _MAX_JSON_SIZE)
+        logger.warning(
+            "JSON data exceeds size limit (%d > %d bytes)", len(data), _MAX_JSON_SIZE
+        )
         return None
     try:
         return json.loads(data.decode("utf-8", errors="ignore"))
@@ -240,9 +251,15 @@ else:
             if _INGESTION_AVAILABLE:
                 return super()._map_severity(value)
             smap = {
-                "critical": "critical", "high": "high", "medium": "medium",
-                "moderate": "medium", "low": "low", "info": "info",
-                "informational": "info", "error": "high", "warning": "medium",
+                "critical": "critical",
+                "high": "high",
+                "medium": "medium",
+                "moderate": "medium",
+                "low": "low",
+                "info": "info",
+                "informational": "info",
+                "error": "high",
+                "warning": "medium",
             }
             if isinstance(value, str):
                 return smap.get(value.lower().strip(), "medium")
@@ -273,7 +290,9 @@ def _make_finding(**kwargs) -> Any:
         _emit_event(
             "scanner.findings.batch_normalized",
             {
-                "normalizer": kwargs.get("scanner") or kwargs.get("source") or "unknown",
+                "normalizer": kwargs.get("scanner")
+                or kwargs.get("source")
+                or "unknown",
                 "severity": str(kwargs.get("severity", "unknown")),
                 "batch_size": _FINDING_EMIT_THROTTLE,
                 "running_total": _finding_emit_counter,
@@ -305,6 +324,7 @@ def _make_finding(**kwargs) -> Any:
 # ═══════════════════════════════════════════════════════════════════════════
 # 1. OWASP ZAP Parser (JSON + XML)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class ZAPNormalizer(_Base):
     """Parse OWASP ZAP JSON and XML reports."""
@@ -339,39 +359,48 @@ class ZAPNormalizer(_Base):
             for alert in site.get("alerts", []):
                 instances = alert.get("instances", [{}])
                 for inst in instances[:10]:  # Cap instances per alert
-                    findings.append(_make_finding(
-                        title=alert.get("name", alert.get("alert", "ZAP Finding")),
-                        description=alert.get("desc", ""),
-                        severity=_severity_from_number(alert.get("riskcode", "2")),
-                        source_tool="zap",
-                        source_format_str="sarif",
-                        rule_id=str(alert.get("pluginid", "")),
-                        cwe_id=f"CWE-{alert['cweid']}" if alert.get("cweid") and str(alert.get("cweid")) != "-1" else None,
-                        recommendation=alert.get("solution", ""),
-                        file_path=inst.get("uri", inst.get("url", "")),
-                    ))
+                    findings.append(
+                        _make_finding(
+                            title=alert.get("name", alert.get("alert", "ZAP Finding")),
+                            description=alert.get("desc", ""),
+                            severity=_severity_from_number(alert.get("riskcode", "2")),
+                            source_tool="zap",
+                            source_format_str="sarif",
+                            rule_id=str(alert.get("pluginid", "")),
+                            cwe_id=f"CWE-{alert['cweid']}"
+                            if alert.get("cweid") and str(alert.get("cweid")) != "-1"
+                            else None,
+                            recommendation=alert.get("solution", ""),
+                            file_path=inst.get("uri", inst.get("url", "")),
+                        )
+                    )
         return findings
 
     def _parse_xml(self, root: ET.Element) -> list:
         findings = []
         for item in root.findall(".//alertitem"):
-            findings.append(_make_finding(
-                title=item.findtext("alert", "ZAP Finding"),
-                description=item.findtext("desc", ""),
-                severity=_severity_from_number(item.findtext("riskcode", "2")),
-                source_tool="zap",
-                source_format_str="sarif",
-                rule_id=item.findtext("pluginid", ""),
-                cwe_id=f"CWE-{item.findtext('cweid', '')}" if item.findtext("cweid") else None,
-                recommendation=item.findtext("solution", ""),
-                file_path=item.findtext("uri", item.findtext("url", "")),
-            ))
+            findings.append(
+                _make_finding(
+                    title=item.findtext("alert", "ZAP Finding"),
+                    description=item.findtext("desc", ""),
+                    severity=_severity_from_number(item.findtext("riskcode", "2")),
+                    source_tool="zap",
+                    source_format_str="sarif",
+                    rule_id=item.findtext("pluginid", ""),
+                    cwe_id=f"CWE-{item.findtext('cweid', '')}"
+                    if item.findtext("cweid")
+                    else None,
+                    recommendation=item.findtext("solution", ""),
+                    file_path=item.findtext("uri", item.findtext("url", "")),
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 2. Burp Suite Parser (XML + JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class BurpNormalizer(_Base):
     """Parse Burp Suite XML and JSON exports."""
@@ -389,35 +418,57 @@ class BurpNormalizer(_Base):
         root = _parse_xml_safe(content)
         if root is not None:
             for issue in root.findall(".//issue"):
-                findings.append(_make_finding(
-                    title=issue.findtext("name", issue.findtext("type", "Burp Finding")),
-                    description=issue.findtext("issueDetail", issue.findtext("issueBackground", "")),
-                    severity=issue.findtext("severity", "medium").lower(),
-                    source_tool="burp",
-                    source_format_str="custom",
-                    cwe_id=_extract_cwes(issue.findtext("vulnerabilityClassifications", ""))[0] if _extract_cwes(issue.findtext("vulnerabilityClassifications", "")) else None,
-                    recommendation=issue.findtext("remediationDetail", issue.findtext("remediationBackground", "")),
-                    file_path=(issue.findtext("host", "") + issue.findtext("path", "")),
-                ))
+                findings.append(
+                    _make_finding(
+                        title=issue.findtext(
+                            "name", issue.findtext("type", "Burp Finding")
+                        ),
+                        description=issue.findtext(
+                            "issueDetail", issue.findtext("issueBackground", "")
+                        ),
+                        severity=issue.findtext("severity", "medium").lower(),
+                        source_tool="burp",
+                        source_format_str="custom",
+                        cwe_id=_extract_cwes(
+                            issue.findtext("vulnerabilityClassifications", "")
+                        )[0]
+                        if _extract_cwes(
+                            issue.findtext("vulnerabilityClassifications", "")
+                        )
+                        else None,
+                        recommendation=issue.findtext(
+                            "remediationDetail",
+                            issue.findtext("remediationBackground", ""),
+                        ),
+                        file_path=(
+                            issue.findtext("host", "") + issue.findtext("path", "")
+                        ),
+                    )
+                )
         else:
             parsed = _parse_json_safe(content)
             if parsed:
                 issues = parsed.get("issues", parsed.get("issue_events", []))
                 for issue in issues:
-                    findings.append(_make_finding(
-                        title=issue.get("name", issue.get("type", "Burp Finding")),
-                        description=issue.get("description", issue.get("detail", "")),
-                        severity=issue.get("severity", "medium").lower(),
-                        source_tool="burp",
-                        source_format_str="custom",
-                        file_path=issue.get("origin", "") + issue.get("path", ""),
-                    ))
+                    findings.append(
+                        _make_finding(
+                            title=issue.get("name", issue.get("type", "Burp Finding")),
+                            description=issue.get(
+                                "description", issue.get("detail", "")
+                            ),
+                            severity=issue.get("severity", "medium").lower(),
+                            source_tool="burp",
+                            source_format_str="custom",
+                            file_path=issue.get("origin", "") + issue.get("path", ""),
+                        )
+                    )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 3. Nessus Parser (.nessus XML)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class NessusNormalizer(_Base):
     """Parse Nessus .nessus XML exports."""
@@ -444,20 +495,26 @@ class NessusNormalizer(_Base):
                 cvss3 = item.findtext("cvss3_base_score", None)
                 cvss2 = item.findtext("cvss_base_score", None)
                 cvss = float(cvss3 or cvss2 or "0")
-                findings.append(_make_finding(
-                    title=item.get("pluginName", "Nessus Finding"),
-                    description=item.findtext("description", item.findtext("synopsis", "")),
-                    severity=_severity_from_number(sev_num),
-                    source_tool="nessus",
-                    source_format_str="custom",
-                    rule_id=item.get("pluginID", ""),
-                    cve_id=cve_list[0] if cve_list else None,
-                    cvss_score=cvss if cvss > 0 else None,
-                    recommendation=item.findtext("solution", ""),
-                    code_snippet=item.findtext("plugin_output", "")[:500] if item.findtext("plugin_output") else None,
-                    asset_name=host_name,
-                    tags=cve_list[1:] if len(cve_list) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=item.get("pluginName", "Nessus Finding"),
+                        description=item.findtext(
+                            "description", item.findtext("synopsis", "")
+                        ),
+                        severity=_severity_from_number(sev_num),
+                        source_tool="nessus",
+                        source_format_str="custom",
+                        rule_id=item.get("pluginID", ""),
+                        cve_id=cve_list[0] if cve_list else None,
+                        cvss_score=cvss if cvss > 0 else None,
+                        recommendation=item.findtext("solution", ""),
+                        code_snippet=item.findtext("plugin_output", "")[:500]
+                        if item.findtext("plugin_output")
+                        else None,
+                        asset_name=host_name,
+                        tags=cve_list[1:] if len(cve_list) > 1 else [],
+                    )
+                )
         return findings
 
 
@@ -465,12 +522,15 @@ class NessusNormalizer(_Base):
 # 4. OpenVAS Parser (XML)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class OpenVASNormalizer(_Base):
     """Parse OpenVAS XML reports."""
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
-        if "openvas" in text.lower() or ("<report" in text and "<results" in text and "<result" in text):
+        if "openvas" in text.lower() or (
+            "<report" in text and "<results" in text and "<result" in text
+        ):
             return 0.9
         return 0.0
 
@@ -484,7 +544,9 @@ class OpenVASNormalizer(_Base):
             threat = result.findtext("threat", "Medium")
             nvt = result.find("nvt")
             host_el = result.find("host")
-            host_text = host_el.text.strip() if host_el is not None and host_el.text else ""
+            host_text = (
+                host_el.text.strip() if host_el is not None and host_el.text else ""
+            )
             cves = []
             if nvt is not None:
                 for cve_el in nvt.findall("cve"):
@@ -497,25 +559,32 @@ class OpenVASNormalizer(_Base):
                 except ValueError:
                     pass
 
-            findings.append(_make_finding(
-                title=nvt.findtext("name", "OpenVAS Finding") if nvt is not None else result.findtext("name", "OpenVAS Finding"),
-                description=result.findtext("description", ""),
-                severity=threat.lower(),
-                source_tool="openvas",
-                source_format_str="custom",
-                rule_id=nvt.get("oid", "") if nvt is not None else "",
-                cve_id=cves[0] if cves else None,
-                cvss_score=cvss_val if cvss_val > 0 else None,
-                recommendation=nvt.findtext("solution", "") if nvt is not None else "",
-                asset_name=host_text,
-                tags=cves[1:] if len(cves) > 1 else [],
-            ))
+            findings.append(
+                _make_finding(
+                    title=nvt.findtext("name", "OpenVAS Finding")
+                    if nvt is not None
+                    else result.findtext("name", "OpenVAS Finding"),
+                    description=result.findtext("description", ""),
+                    severity=threat.lower(),
+                    source_tool="openvas",
+                    source_format_str="custom",
+                    rule_id=nvt.get("oid", "") if nvt is not None else "",
+                    cve_id=cves[0] if cves else None,
+                    cvss_score=cvss_val if cvss_val > 0 else None,
+                    recommendation=nvt.findtext("solution", "")
+                    if nvt is not None
+                    else "",
+                    asset_name=host_text,
+                    tags=cves[1:] if len(cves) > 1 else [],
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 5. Bandit Parser (JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class BanditNormalizer(_Base):
     """Parse Python Bandit JSON output."""
@@ -538,24 +607,27 @@ class BanditNormalizer(_Base):
 
         for r in parsed.get("results", []):
             cwes = _extract_cwes(str(r.get("issue_cwe", {})))
-            findings.append(_make_finding(
-                title=f"{r.get('test_id', '')}: {r.get('test_name', 'Bandit Finding')}",
-                description=r.get("issue_text", ""),
-                severity=r.get("issue_severity", "medium").lower(),
-                source_tool="bandit",
-                source_format_str="custom",
-                rule_id=r.get("test_id", ""),
-                cwe_id=cwes[0] if cwes else None,
-                file_path=r.get("filename", ""),
-                line_number=r.get("line_number"),
-                code_snippet=r.get("code", "")[:500] if r.get("code") else None,
-            ))
+            findings.append(
+                _make_finding(
+                    title=f"{r.get('test_id', '')}: {r.get('test_name', 'Bandit Finding')}",
+                    description=r.get("issue_text", ""),
+                    severity=r.get("issue_severity", "medium").lower(),
+                    source_tool="bandit",
+                    source_format_str="custom",
+                    rule_id=r.get("test_id", ""),
+                    cwe_id=cwes[0] if cwes else None,
+                    file_path=r.get("filename", ""),
+                    line_number=r.get("line_number"),
+                    code_snippet=r.get("code", "")[:500] if r.get("code") else None,
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 6. Checkmarx Parser (XML + JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class CheckmarxNormalizer(_Base):
     """Parse Checkmarx CxSAST XML reports and REST API JSON."""
@@ -564,7 +636,9 @@ class CheckmarxNormalizer(_Base):
         text = content[:5000].decode("utf-8", errors="ignore")
         if "Checkmarx" in text or "CxXMLResults" in text:
             return 0.95
-        if '"queryName"' in text and ('"resultSeverity"' in text or '"sourceLine"' in text):
+        if '"queryName"' in text and (
+            '"resultSeverity"' in text or '"sourceLine"' in text
+        ):
             return 0.85
         return 0.0
 
@@ -573,21 +647,29 @@ class CheckmarxNormalizer(_Base):
         # Try JSON first
         parsed = _parse_json_safe(content)
         if parsed:
-            results = parsed if isinstance(parsed, list) else parsed.get("results", parsed.get("vulnerabilities", []))
+            results = (
+                parsed
+                if isinstance(parsed, list)
+                else parsed.get("results", parsed.get("vulnerabilities", []))
+            )
             for r in results:
                 cwe = r.get("cweId", r.get("cwe", ""))
-                findings.append(_make_finding(
-                    title=r.get("queryName", r.get("name", "Checkmarx Finding")),
-                    description=r.get("description", r.get("resultDeepLink", "")),
-                    severity=str(r.get("severity", r.get("resultSeverity", "medium"))).lower(),
-                    source_tool="checkmarx",
-                    source_format_str="custom",
-                    rule_id=r.get("queryId", r.get("id", "")),
-                    cwe_id=f"CWE-{cwe}" if cwe else None,
-                    file_path=r.get("sourceFile", r.get("fileName", "")),
-                    line_number=int(r.get("sourceLine", r.get("line", 0))) or None,
-                    recommendation=r.get("recommendation", ""),
-                ))
+                findings.append(
+                    _make_finding(
+                        title=r.get("queryName", r.get("name", "Checkmarx Finding")),
+                        description=r.get("description", r.get("resultDeepLink", "")),
+                        severity=str(
+                            r.get("severity", r.get("resultSeverity", "medium"))
+                        ).lower(),
+                        source_tool="checkmarx",
+                        source_format_str="custom",
+                        rule_id=r.get("queryId", r.get("id", "")),
+                        cwe_id=f"CWE-{cwe}" if cwe else None,
+                        file_path=r.get("sourceFile", r.get("fileName", "")),
+                        line_number=int(r.get("sourceLine", r.get("line", 0))) or None,
+                        recommendation=r.get("recommendation", ""),
+                    )
+                )
             return findings
 
         # XML (Checkmarx report export)
@@ -602,17 +684,23 @@ class CheckmarxNormalizer(_Base):
             for result in query.findall(".//Result"):
                 path_nodes = result.findall(".//PathNode")
                 first_node = path_nodes[0] if path_nodes else None
-                findings.append(_make_finding(
-                    title=query_name,
-                    description=result.get("DeepLink", ""),
-                    severity=severity.lower(),
-                    source_tool="checkmarx",
-                    source_format_str="custom",
-                    rule_id=result.get("NodeId", ""),
-                    cwe_id=f"CWE-{cwe}" if cwe else None,
-                    file_path=first_node.findtext("FileName", "") if first_node is not None else "",
-                    line_number=int(first_node.findtext("Line", "0")) if first_node is not None else None,
-                ))
+                findings.append(
+                    _make_finding(
+                        title=query_name,
+                        description=result.get("DeepLink", ""),
+                        severity=severity.lower(),
+                        source_tool="checkmarx",
+                        source_format_str="custom",
+                        rule_id=result.get("NodeId", ""),
+                        cwe_id=f"CWE-{cwe}" if cwe else None,
+                        file_path=first_node.findtext("FileName", "")
+                        if first_node is not None
+                        else "",
+                        line_number=int(first_node.findtext("Line", "0"))
+                        if first_node is not None
+                        else None,
+                    )
+                )
         return findings
 
 
@@ -620,15 +708,22 @@ class CheckmarxNormalizer(_Base):
 # 7. SonarQube Parser (REST API JSON)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class SonarQubeNormalizer(_Base):
     """Parse SonarQube /api/issues/search JSON output."""
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
-        if '"issues"' in text and ('"component"' in text or '"rule"' in text) and '"severity"' in text:
+        if (
+            '"issues"' in text
+            and ('"component"' in text or '"rule"' in text)
+            and '"severity"' in text
+        ):
             return 0.85
         # Only match "sonarqube" if the content looks like structured data (JSON/XML)
-        if ('"paging"' in text or '"total"' in text) and ("sonarqube" in text.lower() or '"issues"' in text):
+        if ('"paging"' in text or '"total"' in text) and (
+            "sonarqube" in text.lower() or '"issues"' in text
+        ):
             return 0.7
         return 0.0
 
@@ -642,27 +737,38 @@ class SonarQubeNormalizer(_Base):
             component = issue.get("component", "")
             file_path = component.split(":")[-1] if ":" in component else component
             sev = issue.get("severity", "MAJOR").lower()
-            sev_map = {"blocker": "critical", "critical": "high", "major": "medium", "minor": "low", "info": "info"}
+            sev_map = {
+                "blocker": "critical",
+                "critical": "high",
+                "major": "medium",
+                "minor": "low",
+                "info": "info",
+            }
             cwes = _extract_cwes(str(issue.get("tags", [])))
 
-            findings.append(_make_finding(
-                title=f"{issue.get('rule', 'Unknown')}: {issue.get('message', '')[:80]}",
-                description=issue.get("message", ""),
-                severity=sev_map.get(sev, "medium"),
-                source_tool="sonarqube",
-                source_format_str="custom",
-                rule_id=issue.get("rule", ""),
-                cwe_id=cwes[0] if cwes else None,
-                file_path=file_path,
-                line_number=issue.get("line", issue.get("textRange", {}).get("startLine")),
-                tags=issue.get("tags", []),
-            ))
+            findings.append(
+                _make_finding(
+                    title=f"{issue.get('rule', 'Unknown')}: {issue.get('message', '')[:80]}",
+                    description=issue.get("message", ""),
+                    severity=sev_map.get(sev, "medium"),
+                    source_tool="sonarqube",
+                    source_format_str="custom",
+                    rule_id=issue.get("rule", ""),
+                    cwe_id=cwes[0] if cwes else None,
+                    file_path=file_path,
+                    line_number=issue.get(
+                        "line", issue.get("textRange", {}).get("startLine")
+                    ),
+                    tags=issue.get("tags", []),
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 8. Fortify Parser (FPR/XML + JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class FortifyNormalizer(_Base):
     """Parse Fortify FPR XML and Fortify on Demand JSON."""
@@ -681,41 +787,63 @@ class FortifyNormalizer(_Base):
         root = _parse_xml_safe(content)
         if root is not None:
             ns = {"fvdl": "xmlns://www.fortifysoftware.com/schema/fvdl"}
-            for vuln in root.findall(".//fvdl:Vulnerability", ns) or root.findall(".//Vulnerability"):
+            for vuln in root.findall(".//fvdl:Vulnerability", ns) or root.findall(
+                ".//Vulnerability"
+            ):
                 class_info = vuln.find("fvdl:ClassInfo", ns) or vuln.find("ClassInfo")
                 primary = vuln.find(".//fvdl:Primary", ns) or vuln.find(".//Primary")
                 title = "Fortify Finding"
                 sev = "medium"
                 if class_info is not None:
-                    title = class_info.findtext("{xmlns://www.fortifysoftware.com/schema/fvdl}Type",
-                                               class_info.findtext("Type", "Fortify Finding"))
-                    sev_val = class_info.findtext("{xmlns://www.fortifysoftware.com/schema/fvdl}DefaultSeverity",
-                                                 class_info.findtext("DefaultSeverity", "2.0"))
+                    title = class_info.findtext(
+                        "{xmlns://www.fortifysoftware.com/schema/fvdl}Type",
+                        class_info.findtext("Type", "Fortify Finding"),
+                    )
+                    sev_val = class_info.findtext(
+                        "{xmlns://www.fortifysoftware.com/schema/fvdl}DefaultSeverity",
+                        class_info.findtext("DefaultSeverity", "2.0"),
+                    )
                     try:
                         sev_float = float(sev_val)
-                        sev = "critical" if sev_float >= 4 else "high" if sev_float >= 3 else "medium" if sev_float >= 2 else "low"
+                        sev = (
+                            "critical"
+                            if sev_float >= 4
+                            else "high"
+                            if sev_float >= 3
+                            else "medium"
+                            if sev_float >= 2
+                            else "low"
+                        )
                     except ValueError:
                         sev = sev_val.lower()
 
                 fp = ""
                 ln = None
                 if primary is not None:
-                    fp = primary.findtext("{xmlns://www.fortifysoftware.com/schema/fvdl}FileName",
-                                         primary.findtext("FileName", ""))
+                    fp = primary.findtext(
+                        "{xmlns://www.fortifysoftware.com/schema/fvdl}FileName",
+                        primary.findtext("FileName", ""),
+                    )
                     try:
-                        ln = int(primary.findtext("{xmlns://www.fortifysoftware.com/schema/fvdl}LineStart",
-                                                  primary.findtext("LineStart", "0")))
+                        ln = int(
+                            primary.findtext(
+                                "{xmlns://www.fortifysoftware.com/schema/fvdl}LineStart",
+                                primary.findtext("LineStart", "0"),
+                            )
+                        )
                     except ValueError:
                         ln = None
 
-                findings.append(_make_finding(
-                    title=title,
-                    severity=sev,
-                    source_tool="fortify",
-                    source_format_str="custom",
-                    file_path=fp,
-                    line_number=ln if ln and ln > 0 else None,
-                ))
+                findings.append(
+                    _make_finding(
+                        title=title,
+                        severity=sev,
+                        source_tool="fortify",
+                        source_format_str="custom",
+                        file_path=fp,
+                        line_number=ln if ln and ln > 0 else None,
+                    )
+                )
             if findings:
                 return findings
 
@@ -726,16 +854,20 @@ class FortifyNormalizer(_Base):
             for v in vulns:
                 loc = v.get("primaryLocation", {})
                 cwe = v.get("cwe", v.get("cweId", ""))
-                findings.append(_make_finding(
-                    title=v.get("category", v.get("name", "Fortify Finding")),
-                    description=v.get("description", ""),
-                    severity=str(v.get("severity", v.get("frilesRating", "medium"))).lower(),
-                    source_tool="fortify",
-                    source_format_str="custom",
-                    cwe_id=f"CWE-{cwe}" if cwe else None,
-                    file_path=loc.get("filePath", ""),
-                    line_number=loc.get("startLine"),
-                ))
+                findings.append(
+                    _make_finding(
+                        title=v.get("category", v.get("name", "Fortify Finding")),
+                        description=v.get("description", ""),
+                        severity=str(
+                            v.get("severity", v.get("frilesRating", "medium"))
+                        ).lower(),
+                        source_tool="fortify",
+                        source_format_str="custom",
+                        cwe_id=f"CWE-{cwe}" if cwe else None,
+                        file_path=loc.get("filePath", ""),
+                        line_number=loc.get("startLine"),
+                    )
+                )
         return findings
 
 
@@ -743,13 +875,16 @@ class FortifyNormalizer(_Base):
 # 9. Veracode Parser (XML detailed report + Findings API JSON)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class VeracodeNormalizer(_Base):
     """Parse Veracode detailed XML report and Findings API JSON."""
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
         # Require structured data markers alongside "veracode" to avoid false positives
-        if "detailedreport" in text.lower() or ('"veracode"' in text.lower() and ('{' in text or '<' in text)):
+        if "detailedreport" in text.lower() or (
+            '"veracode"' in text.lower() and ("{" in text or "<" in text)
+        ):
             return 0.9
         if '"finding_details"' in text or '"finding_status"' in text:
             return 0.8
@@ -763,22 +898,28 @@ class VeracodeNormalizer(_Base):
         # Try JSON (Findings API v2)
         parsed = _parse_json_safe(content)
         if parsed:
-            items = parsed.get("_embedded", {}).get("findings", parsed.get("findings", []))
+            items = parsed.get("_embedded", {}).get(
+                "findings", parsed.get("findings", [])
+            )
             for f in items:
                 dd = f.get("finding_details", {})
                 cat = dd.get("finding_category", {})
                 cwe = dd.get("cwe", {})
-                findings.append(_make_finding(
-                    title=cat.get("name", f.get("title", "Veracode Finding")),
-                    description=f.get("description", ""),
-                    severity=_severity_from_number(f.get("finding_status", {}).get("severity", 2)),
-                    source_tool="veracode",
-                    source_format_str="custom",
-                    cwe_id=f"CWE-{cwe['id']}" if cwe.get("id") else None,
-                    file_path=dd.get("file_path", dd.get("source_file", "")),
-                    line_number=dd.get("file_line_number", dd.get("line")),
-                    cvss_score=float(f.get("cvss", 0)) if f.get("cvss") else None,
-                ))
+                findings.append(
+                    _make_finding(
+                        title=cat.get("name", f.get("title", "Veracode Finding")),
+                        description=f.get("description", ""),
+                        severity=_severity_from_number(
+                            f.get("finding_status", {}).get("severity", 2)
+                        ),
+                        source_tool="veracode",
+                        source_format_str="custom",
+                        cwe_id=f"CWE-{cwe['id']}" if cwe.get("id") else None,
+                        file_path=dd.get("file_path", dd.get("source_file", "")),
+                        line_number=dd.get("file_line_number", dd.get("line")),
+                        cvss_score=float(f.get("cvss", 0)) if f.get("cvss") else None,
+                    )
+                )
             if findings:
                 return findings
 
@@ -787,17 +928,19 @@ class VeracodeNormalizer(_Base):
         if root is not None:
             for flaw in root.findall(".//{*}flaw"):
                 cwe = flaw.get("cweid", "")
-                findings.append(_make_finding(
-                    title=flaw.get("categoryname", "Veracode Finding"),
-                    description=flaw.get("description", ""),
-                    severity=_severity_from_number(flaw.get("severity", "2")),
-                    source_tool="veracode",
-                    source_format_str="custom",
-                    rule_id=flaw.get("issueid", ""),
-                    cwe_id=f"CWE-{cwe}" if cwe else None,
-                    file_path=flaw.get("sourcefile", ""),
-                    line_number=int(flaw.get("line", 0)) or None,
-                ))
+                findings.append(
+                    _make_finding(
+                        title=flaw.get("categoryname", "Veracode Finding"),
+                        description=flaw.get("description", ""),
+                        severity=_severity_from_number(flaw.get("severity", "2")),
+                        source_tool="veracode",
+                        source_format_str="custom",
+                        rule_id=flaw.get("issueid", ""),
+                        cwe_id=f"CWE-{cwe}" if cwe else None,
+                        file_path=flaw.get("sourcefile", ""),
+                        line_number=int(flaw.get("line", 0)) or None,
+                    )
+                )
         return findings
 
 
@@ -805,12 +948,15 @@ class VeracodeNormalizer(_Base):
 # 10. Nikto Parser (JSON)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class NiktoNormalizer(_Base):
     """Parse Nikto JSON output."""
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
-        if '"vulnerabilities"' in text and ('"OSVDB"' in text or '"nikto"' in text.lower()):
+        if '"vulnerabilities"' in text and (
+            '"OSVDB"' in text or '"nikto"' in text.lower()
+        ):
             return 0.95
         # Nikto-style JSON: host + vulnerabilities array
         if '"vulnerabilities"' in text and '"host"' in text and '"id"' in text:
@@ -827,23 +973,26 @@ class NiktoNormalizer(_Base):
         port = parsed.get("port", 80)
         for v in parsed.get("vulnerabilities", []):
             cves = _extract_cves(str(v.get("OSVDB", "")) + str(v.get("references", "")))
-            findings.append(_make_finding(
-                title=f"NIKTO-{v.get('id', 'UNK')}: {v.get('msg', 'Nikto Finding')[:80]}",
-                description=v.get("msg", ""),
-                severity="medium",
-                source_tool="nikto",
-                source_format_str="custom",
-                rule_id=str(v.get("id", "")),
-                cve_id=cves[0] if cves else None,
-                asset_name=f"{host}:{port}",
-                file_path=v.get("url", f"http://{host}:{port}"),
-            ))
+            findings.append(
+                _make_finding(
+                    title=f"NIKTO-{v.get('id', 'UNK')}: {v.get('msg', 'Nikto Finding')[:80]}",
+                    description=v.get("msg", ""),
+                    severity="medium",
+                    source_tool="nikto",
+                    source_format_str="custom",
+                    rule_id=str(v.get("id", "")),
+                    cve_id=cves[0] if cves else None,
+                    asset_name=f"{host}:{port}",
+                    file_path=v.get("url", f"http://{host}:{port}"),
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 11. Nuclei Parser (JSONL — one JSON per line)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class NucleiNormalizer(_Base):
     """Parse Nuclei JSONL output (one JSON object per line)."""
@@ -878,25 +1027,31 @@ class NucleiNormalizer(_Base):
                 cvss_val = None
             cves = _extract_cves(str(classification))
 
-            findings.append(_make_finding(
-                title=info.get("name", r.get("template-id", "Nuclei Finding")),
-                description=info.get("description", ""),
-                severity=info.get("severity", "medium"),
-                source_tool="nuclei",
-                source_format_str="custom",
-                rule_id=r.get("template-id", ""),
-                cve_id=cves[0] if cves else None,
-                cvss_score=cvss_val,
-                recommendation=info.get("remediation", ""),
-                file_path=r.get("matched-at", r.get("host", "")),
-                code_snippet=str(r.get("extracted-results", r.get("matcher-name", "")))[:500] or None,
-            ))
+            findings.append(
+                _make_finding(
+                    title=info.get("name", r.get("template-id", "Nuclei Finding")),
+                    description=info.get("description", ""),
+                    severity=info.get("severity", "medium"),
+                    source_tool="nuclei",
+                    source_format_str="custom",
+                    rule_id=r.get("template-id", ""),
+                    cve_id=cves[0] if cves else None,
+                    cvss_score=cvss_val,
+                    recommendation=info.get("remediation", ""),
+                    file_path=r.get("matched-at", r.get("host", "")),
+                    code_snippet=str(
+                        r.get("extracted-results", r.get("matcher-name", ""))
+                    )[:500]
+                    or None,
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 12. Nmap Parser (XML -oX)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class NmapNormalizer(_Base):
     """Parse Nmap XML output (-oX)."""
@@ -922,9 +1077,17 @@ class NmapNormalizer(_Base):
                 if state is not None and state.get("state") == "open":
                     port_id = port_elem.get("portid", "?")
                     protocol = port_elem.get("protocol", "tcp")
-                    svc_name = service.get("name", "unknown") if service is not None else "unknown"
-                    svc_product = service.get("product", "") if service is not None else ""
-                    svc_version = service.get("version", "") if service is not None else ""
+                    svc_name = (
+                        service.get("name", "unknown")
+                        if service is not None
+                        else "unknown"
+                    )
+                    svc_product = (
+                        service.get("product", "") if service is not None else ""
+                    )
+                    svc_version = (
+                        service.get("version", "") if service is not None else ""
+                    )
 
                     # Report script-detected vulnerabilities (high priority)
                     scripts_found = False
@@ -934,37 +1097,42 @@ class NmapNormalizer(_Base):
                         cves = _extract_cves(output)
                         if cves or "vuln" in script_id.lower():
                             scripts_found = True
-                            findings.append(_make_finding(
-                                title=f"Nmap {script_id}: {host_ip}:{port_id}",
-                                description=output[:500],
-                                severity="high" if cves else "medium",
-                                source_tool="nmap",
-                                source_format_str="custom",
-                                rule_id=script_id,
-                                cve_id=cves[0] if cves else None,
-                                asset_name=host_ip,
-                                code_snippet=output[:200] if output else None,
-                                tags=cves[1:] if len(cves) > 1 else [],
-                            ))
+                            findings.append(
+                                _make_finding(
+                                    title=f"Nmap {script_id}: {host_ip}:{port_id}",
+                                    description=output[:500],
+                                    severity="high" if cves else "medium",
+                                    source_tool="nmap",
+                                    source_format_str="custom",
+                                    rule_id=script_id,
+                                    cve_id=cves[0] if cves else None,
+                                    asset_name=host_ip,
+                                    code_snippet=output[:200] if output else None,
+                                    tags=cves[1:] if len(cves) > 1 else [],
+                                )
+                            )
 
                     # Report open service as info finding (for asset inventory)
                     if not scripts_found:
                         svc_desc = f"{svc_product} {svc_version}".strip() or svc_name
-                        findings.append(_make_finding(
-                            title=f"Open port {port_id}/{protocol} ({svc_name}) on {host_ip}",
-                            description=f"Service: {svc_desc}",
-                            severity="info",
-                            source_tool="nmap",
-                            source_format_str="custom",
-                            rule_id=f"nmap-open-port-{port_id}",
-                            asset_name=host_ip,
-                        ))
+                        findings.append(
+                            _make_finding(
+                                title=f"Open port {port_id}/{protocol} ({svc_name}) on {host_ip}",
+                                description=f"Service: {svc_desc}",
+                                severity="info",
+                                source_tool="nmap",
+                                source_format_str="custom",
+                                rule_id=f"nmap-open-port-{port_id}",
+                                asset_name=host_ip,
+                            )
+                        )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 13. Snyk Parser (JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class SnykNormalizer(_Base):
     """Parse Snyk JSON output (snyk test --json)."""
@@ -993,27 +1161,36 @@ class SnykNormalizer(_Base):
                 cwes = [f"CWE-{c}" for c in identifiers.get("CWE", [])]
                 fix_in = vuln.get("fixedIn", [])
 
-                findings.append(_make_finding(
-                    title=f"{vuln.get('title', 'Snyk Finding')} in {pkg}@{ver}",
-                    description=vuln.get("description", "")[:500] if vuln.get("description") else "",
-                    severity=vuln.get("severity", "medium"),
-                    source_tool="snyk",
-                    source_format_str="snyk",
-                    rule_id=vuln.get("id", ""),
-                    cve_id=cves[0] if cves else None,
-                    cwe_id=cwes[0] if cwes else None,
-                    cvss_score=float(vuln.get("cvssScore", 0)) if vuln.get("cvssScore") else None,
-                    package_name=pkg,
-                    package_version=ver,
-                    recommendation=f"Upgrade to {fix_in[0]}" if fix_in else "",
-                    tags=cves[1:] + cwes[1:] if len(cves) > 1 or len(cwes) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=f"{vuln.get('title', 'Snyk Finding')} in {pkg}@{ver}",
+                        description=vuln.get("description", "")[:500]
+                        if vuln.get("description")
+                        else "",
+                        severity=vuln.get("severity", "medium"),
+                        source_tool="snyk",
+                        source_format_str="snyk",
+                        rule_id=vuln.get("id", ""),
+                        cve_id=cves[0] if cves else None,
+                        cwe_id=cwes[0] if cwes else None,
+                        cvss_score=float(vuln.get("cvssScore", 0))
+                        if vuln.get("cvssScore")
+                        else None,
+                        package_name=pkg,
+                        package_version=ver,
+                        recommendation=f"Upgrade to {fix_in[0]}" if fix_in else "",
+                        tags=cves[1:] + cwes[1:]
+                        if len(cves) > 1 or len(cwes) > 1
+                        else [],
+                    )
+                )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 14. Prowler Parser (JSONL — AWS/Azure/GCP security auditing)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class ProwlerNormalizer(_Base):
     """Parse Prowler JSONL output (AWS/Azure/GCP)."""
@@ -1053,24 +1230,41 @@ class ProwlerNormalizer(_Base):
                     rec_text = ""
                     if isinstance(remediation, dict):
                         rec = remediation.get("Recommendation", {})
-                        rec_text = rec.get("Text", "") if isinstance(rec, dict) else str(rec)
+                        rec_text = (
+                            rec.get("Text", "") if isinstance(rec, dict) else str(rec)
+                        )
                     elif isinstance(remediation, str):
                         rec_text = remediation
 
-                    findings.append(_make_finding(
-                        title=r.get("CheckTitle", r.get("check_title", r.get("CheckID", "Prowler Finding"))),
-                        description=r.get("StatusExtended", r.get("status_extended", "")),
-                        severity=r.get("Severity", r.get("severity", "medium")).lower(),
-                        source_tool="prowler",
-                        source_format_str="custom",
-                        rule_id=r.get("CheckID", r.get("check_id", "")),
-                        cloud_account=r.get("AccountId", r.get("account_id", "")),
-                        cloud_provider=r.get("Provider", r.get("provider", "")),
-                        cloud_region=r.get("Region", r.get("region", "")),
-                        cloud_resource_id=r.get("ResourceId", r.get("resource_id", "")),
-                        recommendation=rec_text,
-                        compliance_frameworks=r.get("Compliance", {}).keys() if isinstance(r.get("Compliance"), dict) else [],
-                    ))
+                    findings.append(
+                        _make_finding(
+                            title=r.get(
+                                "CheckTitle",
+                                r.get(
+                                    "check_title", r.get("CheckID", "Prowler Finding")
+                                ),
+                            ),
+                            description=r.get(
+                                "StatusExtended", r.get("status_extended", "")
+                            ),
+                            severity=r.get(
+                                "Severity", r.get("severity", "medium")
+                            ).lower(),
+                            source_tool="prowler",
+                            source_format_str="custom",
+                            rule_id=r.get("CheckID", r.get("check_id", "")),
+                            cloud_account=r.get("AccountId", r.get("account_id", "")),
+                            cloud_provider=r.get("Provider", r.get("provider", "")),
+                            cloud_region=r.get("Region", r.get("region", "")),
+                            cloud_resource_id=r.get(
+                                "ResourceId", r.get("resource_id", "")
+                            ),
+                            recommendation=rec_text,
+                            compliance_frameworks=r.get("Compliance", {}).keys()
+                            if isinstance(r.get("Compliance"), dict)
+                            else [],
+                        )
+                    )
                 if findings:
                     return findings
         except (json.JSONDecodeError, ValueError):
@@ -1096,20 +1290,27 @@ class ProwlerNormalizer(_Base):
             elif isinstance(remediation, str):
                 rec_text = remediation
 
-            findings.append(_make_finding(
-                title=r.get("CheckTitle", r.get("check_title", r.get("CheckID", "Prowler Finding"))),
-                description=r.get("StatusExtended", r.get("status_extended", "")),
-                severity=r.get("Severity", r.get("severity", "medium")).lower(),
-                source_tool="prowler",
-                source_format_str="custom",
-                rule_id=r.get("CheckID", r.get("check_id", "")),
-                cloud_account=r.get("AccountId", r.get("account_id", "")),
-                cloud_provider=r.get("Provider", r.get("provider", "")),
-                cloud_region=r.get("Region", r.get("region", "")),
-                cloud_resource_id=r.get("ResourceId", r.get("resource_id", "")),
-                recommendation=rec_text,
-                compliance_frameworks=r.get("Compliance", {}).keys() if isinstance(r.get("Compliance"), dict) else [],
-            ))
+            findings.append(
+                _make_finding(
+                    title=r.get(
+                        "CheckTitle",
+                        r.get("check_title", r.get("CheckID", "Prowler Finding")),
+                    ),
+                    description=r.get("StatusExtended", r.get("status_extended", "")),
+                    severity=r.get("Severity", r.get("severity", "medium")).lower(),
+                    source_tool="prowler",
+                    source_format_str="custom",
+                    rule_id=r.get("CheckID", r.get("check_id", "")),
+                    cloud_account=r.get("AccountId", r.get("account_id", "")),
+                    cloud_provider=r.get("Provider", r.get("provider", "")),
+                    cloud_region=r.get("Region", r.get("region", "")),
+                    cloud_resource_id=r.get("ResourceId", r.get("resource_id", "")),
+                    recommendation=rec_text,
+                    compliance_frameworks=r.get("Compliance", {}).keys()
+                    if isinstance(r.get("Compliance"), dict)
+                    else [],
+                )
+            )
         return findings
 
 
@@ -1117,12 +1318,15 @@ class ProwlerNormalizer(_Base):
 # 15. Checkov Parser (JSON — IaC scanning)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class CheckovNormalizer(_Base):
     """Parse Checkov JSON output (Terraform, CloudFormation, Kubernetes IaC)."""
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
-        if '"check_type"' in text and ('"passed_checks"' in text or '"failed_checks"' in text):
+        if '"check_type"' in text and (
+            '"passed_checks"' in text or '"failed_checks"' in text
+        ):
             return 0.95
         return 0.0
 
@@ -1142,24 +1346,29 @@ class CheckovNormalizer(_Base):
                 failed_checks = result["results"].get("failed_checks", [])
             for check in failed_checks:
                 guideline = check.get("guideline", "")
-                findings.append(_make_finding(
-                    title=f"{check.get('check_id', 'CKV')}: {check.get('check_name', 'Checkov Finding')}",
-                    description=check.get("check_name", ""),
-                    severity=check.get("severity", "medium").lower() if check.get("severity") else "medium",
-                    source_tool="checkov",
-                    source_format_str="custom",
-                    rule_id=check.get("check_id", ""),
-                    file_path=check.get("file_path", ""),
-                    line_number=check.get("file_line_range", [0])[0] or None,
-                    recommendation=guideline if isinstance(guideline, str) else "",
-                    tags=[check_type],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=f"{check.get('check_id', 'CKV')}: {check.get('check_name', 'Checkov Finding')}",
+                        description=check.get("check_name", ""),
+                        severity=check.get("severity", "medium").lower()
+                        if check.get("severity")
+                        else "medium",
+                        source_tool="checkov",
+                        source_format_str="custom",
+                        rule_id=check.get("check_id", ""),
+                        file_path=check.get("file_path", ""),
+                        line_number=check.get("file_line_range", [0])[0] or None,
+                        recommendation=guideline if isinstance(guideline, str) else "",
+                        tags=[check_type],
+                    )
+                )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 16. Trivy Parser (Container / OS / Library vulnerabilities)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class TrivyScannerNormalizer(_Base):
     """Normalizer for Trivy scanner JSON output."""
@@ -1185,7 +1394,9 @@ class TrivyScannerNormalizer(_Base):
             target = result.get("Target") or result.get("target", "")
             rtype = result.get("Type") or result.get("type", "")
 
-            for vuln in (result.get("Vulnerabilities") or result.get("vulnerabilities") or []):
+            for vuln in (
+                result.get("Vulnerabilities") or result.get("vulnerabilities") or []
+            ):
                 vid = vuln.get("VulnerabilityID") or vuln.get("vulnerabilityID", "")
                 pkg = vuln.get("PkgName") or vuln.get("pkgName", "")
                 ver = vuln.get("InstalledVersion") or vuln.get("installedVersion", "")
@@ -1212,13 +1423,17 @@ class TrivyScannerNormalizer(_Base):
                     f.compute_fingerprint()
                 findings.append(f)
 
-            for mc in (result.get("Misconfigurations") or result.get("misconfigurations") or []):
+            for mc in (
+                result.get("Misconfigurations") or result.get("misconfigurations") or []
+            ):
                 mcid = mc.get("ID") or mc.get("id", "")
                 f = _make_finding(
                     source_format_str="trivy",
                     source_tool="trivy",
                     source_id=mcid,
-                    severity=self._map_severity(mc.get("Severity") or mc.get("severity", "UNKNOWN")),
+                    severity=self._map_severity(
+                        mc.get("Severity") or mc.get("severity", "UNKNOWN")
+                    ),
                     title=mc.get("Title") or mc.get("title", mcid),
                     description=mc.get("Description") or mc.get("description", ""),
                     recommendation=mc.get("Resolution") or mc.get("resolution", ""),
@@ -1235,6 +1450,7 @@ class TrivyScannerNormalizer(_Base):
 # ═══════════════════════════════════════════════════════════════════════════
 # 17. Grype Parser (Container vulnerability scanner)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class GrypeScannerNormalizer(_Base):
     """Normalizer for Grype scanner JSON output."""
@@ -1260,10 +1476,17 @@ class GrypeScannerNormalizer(_Base):
             # match.relatedVulnerabilities — surface it so cross-scanner
             # correlation (grype<->trivy<->osv on the same CVE) works.
             _related = match.get("relatedVulnerabilities", []) or []
-            cve = vid if vid.startswith("CVE-") else next(
-                (str(r.get("id")) for r in _related
-                 if str(r.get("id", "")).startswith("CVE-")),
-                None,
+            cve = (
+                vid
+                if vid.startswith("CVE-")
+                else next(
+                    (
+                        str(r.get("id"))
+                        for r in _related
+                        if str(r.get("id", "")).startswith("CVE-")
+                    ),
+                    None,
+                )
             )
             sev = vuln.get("severity", "Unknown")
             desc = vuln.get("description", "")
@@ -1279,7 +1502,9 @@ class GrypeScannerNormalizer(_Base):
                 severity=self._map_severity(sev),
                 title=f"{vid}: {desc[:200]}" if desc else vid,
                 description=desc,
-                recommendation=f"Upgrade {pkg} to {', '.join(fix_versions)}" if fix_versions else None,
+                recommendation=f"Upgrade {pkg} to {', '.join(fix_versions)}"
+                if fix_versions
+                else None,
                 cve_id=cve,
                 package_name=pkg,
                 package_version=ver,
@@ -1296,6 +1521,7 @@ class GrypeScannerNormalizer(_Base):
 # 17b. OSV-Scanner Parser (Google osv-scanner — dependency vulns, OSV schema)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class OSVScannerNormalizer(_Base):
     """Normalizer for osv-scanner JSON output.
 
@@ -1309,7 +1535,12 @@ class OSVScannerNormalizer(_Base):
         try:
             d = json.loads(content)
             res = d.get("results")
-            if isinstance(res, list) and res and isinstance(res[0], dict) and "packages" in res[0]:
+            if (
+                isinstance(res, list)
+                and res
+                and isinstance(res[0], dict)
+                and "packages" in res[0]
+            ):
                 return 0.95
         except (json.JSONDecodeError, KeyError, ValueError, UnicodeDecodeError):
             pass
@@ -1333,13 +1564,17 @@ class OSVScannerNormalizer(_Base):
                     )
                     summary = v.get("summary") or ""
                     details = v.get("details") or ""
-                    sev_str = (v.get("database_specific") or {}).get("severity") or "medium"
+                    sev_str = (v.get("database_specific") or {}).get(
+                        "severity"
+                    ) or "medium"
                     f = _make_finding(
                         source_format_str="osv-scanner",
                         source_tool="osv-scanner",
                         source_id=vid,
                         severity=self._map_severity(sev_str),
-                        title=f"{cve or vid}: {summary[:200]}" if summary else (cve or vid),
+                        title=f"{cve or vid}: {summary[:200]}"
+                        if summary
+                        else (cve or vid),
                         description=details or summary,
                         recommendation=f"Upgrade {name} ({eco})" if name else None,
                         cve_id=cve,
@@ -1356,6 +1591,7 @@ class OSVScannerNormalizer(_Base):
 # ═══════════════════════════════════════════════════════════════════════════
 # 18. Semgrep Parser (SARIF-based but also direct JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class SemgrepScannerNormalizer(_Base):
     """Normalizer for Semgrep JSON output (native format, not SARIF)."""
@@ -1395,6 +1631,7 @@ class SemgrepScannerNormalizer(_Base):
 # ═══════════════════════════════════════════════════════════════════════════
 # 19. Dependabot Parser (GitHub format)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class DependabotScannerNormalizer(_Base):
     """Normalizer for GitHub Dependabot alerts JSON."""
@@ -1439,6 +1676,7 @@ class DependabotScannerNormalizer(_Base):
 # 20. Qualys Parser (VM XML/JSON)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class QualysScannerNormalizer(_Base):
     """Normalizer for Qualys VM XML and JSON reports."""
 
@@ -1450,7 +1688,9 @@ class QualysScannerNormalizer(_Base):
         if "<IP>" in text and "<RESULT>" in text and "<VULN" in text:
             return 0.90
         # Qualys JSON: contains "qid" field
-        if '"qid"' in text and ('"vuln_list"' in text or '"vulns"' in text or '"detections"' in text):
+        if '"qid"' in text and (
+            '"vuln_list"' in text or '"vulns"' in text or '"detections"' in text
+        ):
             return 0.92
         if '"qid"' in text and '"severity"' in text and '"ip"' in text:
             return 0.80
@@ -1470,13 +1710,17 @@ class QualysScannerNormalizer(_Base):
     def _parse_json(self, data) -> list:
         findings = []
         # Handle top-level list or nested structures
-        hosts = data if isinstance(data, list) else data.get("host_list", data.get("hosts", [data]))
+        hosts = (
+            data
+            if isinstance(data, list)
+            else data.get("host_list", data.get("hosts", [data]))
+        )
         if isinstance(hosts, dict):
             hosts = [hosts]
         for host in hosts:
             ip = host.get("ip", host.get("address", ""))
-            detections = (
-                host.get("detections", host.get("vuln_list", host.get("vulns", [])))
+            detections = host.get(
+                "detections", host.get("vuln_list", host.get("vulns", []))
             )
             if isinstance(detections, dict):
                 detections = detections.get("detection", detections.get("vuln", []))
@@ -1486,18 +1730,24 @@ class QualysScannerNormalizer(_Base):
                 qid = str(det.get("qid", ""))
                 sev_num = det.get("severity", det.get("severity_level", 2))
                 cves = _extract_cves(str(det.get("cve_list", det.get("cves", ""))))
-                findings.append(_make_finding(
-                    title=det.get("title", det.get("vuln_title", f"Qualys QID-{qid}")),
-                    description=det.get("results", det.get("result", det.get("diagnosis", ""))),
-                    severity=_severity_from_number(sev_num),
-                    source_tool="qualys",
-                    source_format_str="qualys",
-                    rule_id=qid,
-                    cve_id=cves[0] if cves else None,
-                    asset_name=ip,
-                    recommendation=det.get("solution", det.get("remediation", "")),
-                    tags=cves[1:] if len(cves) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=det.get(
+                            "title", det.get("vuln_title", f"Qualys QID-{qid}")
+                        ),
+                        description=det.get(
+                            "results", det.get("result", det.get("diagnosis", ""))
+                        ),
+                        severity=_severity_from_number(sev_num),
+                        source_tool="qualys",
+                        source_format_str="qualys",
+                        rule_id=qid,
+                        cve_id=cves[0] if cves else None,
+                        asset_name=ip,
+                        recommendation=det.get("solution", det.get("remediation", "")),
+                        tags=cves[1:] if len(cves) > 1 else [],
+                    )
+                )
         return findings
 
     def _parse_xml(self, root: ET.Element) -> list:
@@ -1511,24 +1761,27 @@ class QualysScannerNormalizer(_Base):
                 results_text = det.findtext("RESULTS", det.findtext("RESULT", ""))
                 cves = _extract_cves(det.findtext("CVE_LIST", det.findtext("CVE", "")))
                 title = det.findtext("TITLE", f"Qualys QID-{qid}")
-                findings.append(_make_finding(
-                    title=title,
-                    description=results_text,
-                    severity=_severity_from_number(sev_num),
-                    source_tool="qualys",
-                    source_format_str="qualys",
-                    rule_id=qid,
-                    cve_id=cves[0] if cves else None,
-                    asset_name=ip,
-                    recommendation=det.findtext("SOLUTION", ""),
-                    tags=cves[1:] if len(cves) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=title,
+                        description=results_text,
+                        severity=_severity_from_number(sev_num),
+                        source_tool="qualys",
+                        source_format_str="qualys",
+                        rule_id=qid,
+                        cve_id=cves[0] if cves else None,
+                        asset_name=ip,
+                        recommendation=det.findtext("SOLUTION", ""),
+                        tags=cves[1:] if len(cves) > 1 else [],
+                    )
+                )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 21. Tenable Parser (Tenable.io/Nessus JSON export)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class TenableScannerNormalizer(_Base):
     """Normalizer for Tenable.io and Nessus JSON exports."""
@@ -1559,33 +1812,40 @@ class TenableScannerNormalizer(_Base):
             for vuln in scan.get("vulnerabilities", []):
                 plugin_id = str(vuln.get("plugin_id", vuln.get("pluginId", "")))
                 sev_idx = vuln.get("severity_index", vuln.get("severity", 2))
-                plugin_name = vuln.get("plugin_name", vuln.get("pluginName", f"Tenable Plugin {plugin_id}"))
+                plugin_name = vuln.get(
+                    "plugin_name", vuln.get("pluginName", f"Tenable Plugin {plugin_id}")
+                )
                 cves = _extract_cves(str(vuln.get("cve", vuln.get("cves", ""))))
                 cvss_raw = vuln.get("cvss3_base_score", vuln.get("cvss_base_score", 0))
                 try:
                     cvss_val = float(cvss_raw) if cvss_raw else None
                 except (ValueError, TypeError):
                     cvss_val = None
-                findings.append(_make_finding(
-                    title=plugin_name,
-                    description=vuln.get("synopsis", vuln.get("description", "")),
-                    severity=_severity_from_number(sev_idx),
-                    source_tool="tenable",
-                    source_format_str="tenable",
-                    rule_id=plugin_id,
-                    cve_id=cves[0] if cves else None,
-                    cvss_score=cvss_val,
-                    asset_name=asset_name,
-                    recommendation=vuln.get("solution", ""),
-                    code_snippet=vuln.get("plugin_output", "")[:500] if vuln.get("plugin_output") else None,
-                    tags=cves[1:] if len(cves) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=plugin_name,
+                        description=vuln.get("synopsis", vuln.get("description", "")),
+                        severity=_severity_from_number(sev_idx),
+                        source_tool="tenable",
+                        source_format_str="tenable",
+                        rule_id=plugin_id,
+                        cve_id=cves[0] if cves else None,
+                        cvss_score=cvss_val,
+                        asset_name=asset_name,
+                        recommendation=vuln.get("solution", ""),
+                        code_snippet=vuln.get("plugin_output", "")[:500]
+                        if vuln.get("plugin_output")
+                        else None,
+                        tags=cves[1:] if len(cves) > 1 else [],
+                    )
+                )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 22. Rapid7 InsightVM Parser (XML/JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class Rapid7ScannerNormalizer(_Base):
     """Normalizer for Rapid7 InsightVM XML and JSON reports."""
@@ -1617,7 +1877,11 @@ class Rapid7ScannerNormalizer(_Base):
 
     def _parse_json(self, data) -> list:
         findings = []
-        nodes = data if isinstance(data, list) else data.get("nodes", data.get("hosts", [data]))
+        nodes = (
+            data
+            if isinstance(data, list)
+            else data.get("nodes", data.get("hosts", [data]))
+        )
         if isinstance(nodes, dict):
             nodes = [nodes]
         for node in nodes:
@@ -1628,23 +1892,31 @@ class Rapid7ScannerNormalizer(_Base):
             if not isinstance(tests, list):
                 tests = [tests] if tests else []
             for test in tests:
-                vuln_id = test.get("vulnerability-id", test.get("vulnerabilityId", test.get("id", "")))
+                vuln_id = test.get(
+                    "vulnerability-id", test.get("vulnerabilityId", test.get("id", ""))
+                )
                 sev = test.get("severity", test.get("cvss_score", "medium"))
                 cves = _extract_cves(str(test.get("references", "")))
                 cwes = _extract_cwes(str(test.get("tags", "")))
-                findings.append(_make_finding(
-                    title=test.get("title", test.get("name", f"Rapid7 {vuln_id}")),
-                    description=test.get("description", test.get("details", "")),
-                    severity=self._map_severity(sev) if isinstance(sev, (int, float)) else str(sev).lower(),
-                    source_tool="rapid7",
-                    source_format_str="rapid7",
-                    rule_id=str(vuln_id),
-                    cve_id=cves[0] if cves else None,
-                    cwe_id=cwes[0] if cwes else None,
-                    asset_name=asset_name,
-                    recommendation=test.get("solution", test.get("remediation", "")),
-                    tags=cves[1:] if len(cves) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=test.get("title", test.get("name", f"Rapid7 {vuln_id}")),
+                        description=test.get("description", test.get("details", "")),
+                        severity=self._map_severity(sev)
+                        if isinstance(sev, (int, float))
+                        else str(sev).lower(),
+                        source_tool="rapid7",
+                        source_format_str="rapid7",
+                        rule_id=str(vuln_id),
+                        cve_id=cves[0] if cves else None,
+                        cwe_id=cwes[0] if cwes else None,
+                        asset_name=asset_name,
+                        recommendation=test.get(
+                            "solution", test.get("remediation", "")
+                        ),
+                        tags=cves[1:] if len(cves) > 1 else [],
+                    )
+                )
         return findings
 
     def _parse_xml(self, root: ET.Element) -> list:
@@ -1654,30 +1926,37 @@ class Rapid7ScannerNormalizer(_Base):
             for test in node.findall(".//test"):
                 vuln_id = test.get("vulnerability-id", test.get("id", ""))
                 status = test.get("status", "vulnerable")
-                if status not in ("vulnerable", "exception-vulnerable-exploited",
-                                   "exception-vulnerable-version", "vulnerable-exploited",
-                                   "vulnerable-version"):
+                if status not in (
+                    "vulnerable",
+                    "exception-vulnerable-exploited",
+                    "exception-vulnerable-version",
+                    "vulnerable-exploited",
+                    "vulnerable-version",
+                ):
                     continue
                 cves = _extract_cves(test.findtext("references", ""))
                 sev = test.get("severity", "2")
-                findings.append(_make_finding(
-                    title=f"Rapid7 {vuln_id}",
-                    description=test.findtext("description", ""),
-                    severity=_severity_from_number(sev),
-                    source_tool="rapid7",
-                    source_format_str="rapid7",
-                    rule_id=vuln_id,
-                    cve_id=cves[0] if cves else None,
-                    asset_name=asset_name,
-                    recommendation=test.findtext("solution", ""),
-                    tags=cves[1:] if len(cves) > 1 else [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=f"Rapid7 {vuln_id}",
+                        description=test.findtext("description", ""),
+                        severity=_severity_from_number(sev),
+                        source_tool="rapid7",
+                        source_format_str="rapid7",
+                        rule_id=vuln_id,
+                        cve_id=cves[0] if cves else None,
+                        asset_name=asset_name,
+                        recommendation=test.findtext("solution", ""),
+                        tags=cves[1:] if len(cves) > 1 else [],
+                    )
+                )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 23. Acunetix Parser (JSON export)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class AcunetixScannerNormalizer(_Base):
     """Normalizer for Acunetix JSON exports."""
@@ -1702,39 +1981,54 @@ class AcunetixScannerNormalizer(_Base):
             return findings
 
         # Acunetix exports can have vulnerabilities at top-level or nested
-        vulns = parsed if isinstance(parsed, list) else parsed.get("vulnerabilities", [])
+        vulns = (
+            parsed if isinstance(parsed, list) else parsed.get("vulnerabilities", [])
+        )
         if isinstance(vulns, dict):
             vulns = vulns.get("items", [vulns])
 
         for vuln in vulns:
             affects_url = vuln.get("affects_url", vuln.get("url", ""))
             sev = vuln.get("severity", vuln.get("severity_text", "medium"))
-            sev_map = {"high": "high", "medium": "medium", "low": "low", "info": "info", "informational": "info"}
+            sev_map = {
+                "high": "high",
+                "medium": "medium",
+                "low": "low",
+                "info": "info",
+                "informational": "info",
+            }
             if isinstance(sev, str):
                 sev = sev_map.get(sev.lower(), sev.lower())
-            cves = _extract_cves(str(vuln.get("cvelist", vuln.get("cve", vuln.get("references", "")))))
+            cves = _extract_cves(
+                str(vuln.get("cvelist", vuln.get("cve", vuln.get("references", ""))))
+            )
             cwes = _extract_cwes(str(vuln.get("cwe", vuln.get("tags", ""))))
             vuln_id = str(vuln.get("vuln_id", vuln.get("type", "")))
-            findings.append(_make_finding(
-                title=vuln.get("vt_name", vuln.get("name", f"Acunetix {vuln_id}")),
-                description=vuln.get("description", vuln.get("details", "")),
-                severity=sev,
-                source_tool="acunetix",
-                source_format_str="acunetix",
-                rule_id=vuln_id,
-                cve_id=cves[0] if cves else None,
-                cwe_id=cwes[0] if cwes else None,
-                file_path=affects_url,
-                recommendation=vuln.get("recommendation", vuln.get("fix", "")),
-                code_snippet=vuln.get("request", "")[:500] if vuln.get("request") else None,
-                tags=cves[1:] if len(cves) > 1 else [],
-            ))
+            findings.append(
+                _make_finding(
+                    title=vuln.get("vt_name", vuln.get("name", f"Acunetix {vuln_id}")),
+                    description=vuln.get("description", vuln.get("details", "")),
+                    severity=sev,
+                    source_tool="acunetix",
+                    source_format_str="acunetix",
+                    rule_id=vuln_id,
+                    cve_id=cves[0] if cves else None,
+                    cwe_id=cwes[0] if cwes else None,
+                    file_path=affects_url,
+                    recommendation=vuln.get("recommendation", vuln.get("fix", "")),
+                    code_snippet=vuln.get("request", "")[:500]
+                    if vuln.get("request")
+                    else None,
+                    tags=cves[1:] if len(cves) > 1 else [],
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 24. AWS Inspector v2 Parser (JSON)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class AWSInspectorNormalizer(_Base):
     """Normalizer for AWS Inspector v2 JSON findings."""
@@ -1758,7 +2052,9 @@ class AWSInspectorNormalizer(_Base):
         if not parsed:
             return findings
 
-        raw_findings = parsed if isinstance(parsed, list) else parsed.get("findings", [])
+        raw_findings = (
+            parsed if isinstance(parsed, list) else parsed.get("findings", [])
+        )
         for finding in raw_findings:
             account_id = finding.get("awsAccountId", "")
             region = finding.get("region", "")
@@ -1772,8 +2068,11 @@ class AWSInspectorNormalizer(_Base):
             sev = finding.get("severity", "MEDIUM")
             if isinstance(sev, str):
                 sev_map = {
-                    "critical": "critical", "high": "high",
-                    "medium": "medium", "low": "low", "informational": "info",
+                    "critical": "critical",
+                    "high": "high",
+                    "medium": "medium",
+                    "low": "low",
+                    "informational": "info",
                 }
                 sev = sev_map.get(sev.lower(), "medium")
             else:
@@ -1806,24 +2105,29 @@ class AWSInspectorNormalizer(_Base):
                 if fixed:
                     fix_available = f"Upgrade {pkg_name} to {fixed}"
 
-            findings.append(_make_finding(
-                title=finding.get("title", f"AWS Inspector: {vuln_id}"),
-                description=finding.get("description", ""),
-                severity=sev,
-                source_tool="aws_inspector",
-                source_format_str="aws_inspector",
-                rule_id=str(vuln_id),
-                cve_id=cves[0] if cves else None,
-                cvss_score=score_float if score_float > 0 else None,
-                cloud_account=account_id,
-                cloud_provider="aws",
-                cloud_region=region,
-                cloud_resource_id=resource_id,
-                package_name=pkg_name,
-                package_version=pkg_version,
-                recommendation=fix_available or finding.get("remediation", {}).get("recommendation", {}).get("text", ""),
-                tags=[resource_type] if resource_type else [],
-            ))
+            findings.append(
+                _make_finding(
+                    title=finding.get("title", f"AWS Inspector: {vuln_id}"),
+                    description=finding.get("description", ""),
+                    severity=sev,
+                    source_tool="aws_inspector",
+                    source_format_str="aws_inspector",
+                    rule_id=str(vuln_id),
+                    cve_id=cves[0] if cves else None,
+                    cvss_score=score_float if score_float > 0 else None,
+                    cloud_account=account_id,
+                    cloud_provider="aws",
+                    cloud_region=region,
+                    cloud_resource_id=resource_id,
+                    package_name=pkg_name,
+                    package_version=pkg_version,
+                    recommendation=fix_available
+                    or finding.get("remediation", {})
+                    .get("recommendation", {})
+                    .get("text", ""),
+                    tags=[resource_type] if resource_type else [],
+                )
+            )
         return findings
 
 
@@ -1831,20 +2135,38 @@ class AWSInspectorNormalizer(_Base):
 # 25. GitLab SAST Parser (JSON)
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 class GitLabSASTNormalizer(_Base):
     """Normalizer for GitLab SAST JSON report format."""
 
     def can_handle(self, content: bytes, content_type=None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
         # GitLab SAST JSON: "vulnerabilities" with "scanner", "location", "identifiers"
-        if '"identifiers"' in text and '"location"' in text and '"vulnerabilities"' in text:
+        if (
+            '"identifiers"' in text
+            and '"location"' in text
+            and '"vulnerabilities"' in text
+        ):
             return 0.90
-        if '"scanner"' in text and '"identifiers"' in text and '"vulnerabilities"' in text:
+        if (
+            '"scanner"' in text
+            and '"identifiers"' in text
+            and '"vulnerabilities"' in text
+        ):
             return 0.88
-        if '"gitlab"' in text.lower() and '"vulnerabilities"' in text and '"location"' in text:
+        if (
+            '"gitlab"' in text.lower()
+            and '"vulnerabilities"' in text
+            and '"location"' in text
+        ):
             return 0.85
         # GitLab report schema version marker
-        if '"version"' in text and '"vulnerabilities"' in text and '"scan"' in text and '"scanner"' in text:
+        if (
+            '"version"' in text
+            and '"vulnerabilities"' in text
+            and '"scan"' in text
+            and '"scanner"' in text
+        ):
             return 0.82
         return 0.0
 
@@ -1885,37 +2207,57 @@ class GitLabSASTNormalizer(_Base):
 
             # Fall back to text extraction if identifiers list is empty
             if not cves:
-                cves = _extract_cves(str(vuln.get("description", "") + str(identifiers)))
+                cves = _extract_cves(
+                    str(vuln.get("description", "") + str(identifiers))
+                )
             if not cwes:
-                cwes = _extract_cwes(str(vuln.get("description", "") + str(identifiers)))
+                cwes = _extract_cwes(
+                    str(vuln.get("description", "") + str(identifiers))
+                )
 
             scanner_info = vuln.get("scanner", {})
-            scanner_name = scanner_info.get("name", scanner_info.get("id", "gitlab-sast")) if isinstance(scanner_info, dict) else str(scanner_info)
+            scanner_name = (
+                scanner_info.get("name", scanner_info.get("id", "gitlab-sast"))
+                if isinstance(scanner_info, dict)
+                else str(scanner_info)
+            )
 
             sev = vuln.get("severity", "Medium")
             sev_map = {
-                "critical": "critical", "high": "high",
-                "medium": "medium", "low": "low",
-                "unknown": "info", "info": "info",
+                "critical": "critical",
+                "high": "high",
+                "medium": "medium",
+                "low": "low",
+                "unknown": "info",
+                "info": "info",
             }
             if isinstance(sev, str):
                 sev = sev_map.get(sev.lower(), "medium")
 
-            findings.append(_make_finding(
-                title=vuln.get("name", vuln.get("message", "GitLab SAST Finding")),
-                description=vuln.get("description", vuln.get("message", "")),
-                severity=sev,
-                source_tool="gitlab_sast",
-                source_format_str="gitlab_sast",
-                rule_id=rule_id or vuln.get("id", ""),
-                cve_id=cves[0] if cves else None,
-                cwe_id=cwes[0] if cwes else None,
-                file_path=file_path,
-                line_number=line_start,
-                recommendation=vuln.get("solution", vuln.get("remediations", [{}])[0].get("fixes", [""])[0] if vuln.get("remediations") else ""),
-                code_snippet=location.get("snippet", "")[:500] if location.get("snippet") else None,
-                tags=[scanner_name] if scanner_name else [],
-            ))
+            findings.append(
+                _make_finding(
+                    title=vuln.get("name", vuln.get("message", "GitLab SAST Finding")),
+                    description=vuln.get("description", vuln.get("message", "")),
+                    severity=sev,
+                    source_tool="gitlab_sast",
+                    source_format_str="gitlab_sast",
+                    rule_id=rule_id or vuln.get("id", ""),
+                    cve_id=cves[0] if cves else None,
+                    cwe_id=cwes[0] if cwes else None,
+                    file_path=file_path,
+                    line_number=line_start,
+                    recommendation=vuln.get(
+                        "solution",
+                        vuln.get("remediations", [{}])[0].get("fixes", [""])[0]
+                        if vuln.get("remediations")
+                        else "",
+                    ),
+                    code_snippet=location.get("snippet", "")[:500]
+                    if location.get("snippet")
+                    else None,
+                    tags=[scanner_name] if scanner_name else [],
+                )
+            )
         return findings
 
 
@@ -1923,12 +2265,32 @@ class GitLabSASTNormalizer(_Base):
 # Universal Format Parsers: SARIF, CycloneDX, SPDX
 # ═══════════════════════════════════════════════════════════════════════════
 
+_ADVISORY_RE = re.compile(r"^(CVE-\d{4}-\d{4,}|GHSA(-[0-9a-z]{4}){3})$", re.IGNORECASE)
+_SARIF_FIELD_RE = re.compile(r"^\s*([A-Za-z][A-Za-z ]{1,30}):\s*(.+?)\s*$")
+
+
+def _sarif_message_fields(text: str) -> Dict[str, str]:
+    """Split a "Key: value" per-line SARIF message (Trivy style) into a dict.
+
+    Returns {} for an ordinary one-line message so callers fall back to it.
+    Keys are lower-cased ("installed version", "fixed version", "message").
+    """
+    if not text or "\n" not in text:
+        return {}
+    out: Dict[str, str] = {}
+    for line in text.splitlines():
+        m = _SARIF_FIELD_RE.match(line)
+        if m:
+            out.setdefault(m.group(1).strip().lower(), m.group(2))
+    return out if len(out) >= 2 else {}
+
+
 class SARIFUniversalNormalizer(_Base):
     """Parse SARIF 2.1+ format — the universal static analysis interchange format."""
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
-        if '"$schema"' in text and 'sarif' in text.lower():
+        if '"$schema"' in text and "sarif" in text.lower():
             return 0.98
         if '"version"' in text and '"runs"' in text and '"results"' in text:
             return 0.90
@@ -1966,18 +2328,54 @@ class SARIFUniversalNormalizer(_Base):
                     if 0 <= rule_index < len(rules_list):
                         rule_info = rules_list[rule_index]
 
-                # Title: message > rule.shortDescription > rule.name > ruleId
+                # Title. A SARIF message is often a multi-line report, not a
+                # title: Trivy emits "Package: x\nInstalled Version: y\n
+                # Vulnerability CVE-..." and IaC results as "Artifact: ...\n
+                # Type: terraform\n...\nMessage: <the actual problem>". Using
+                # it verbatim filled the queue with rows that all read
+                # "Artifact: terraform/gcp/..." and dropped the package
+                # identity that reachability and SCA joins depend on.
                 msg = result.get("message", {})
-                title = msg.get("text", "")
-                if not title:
-                    title = rule_info.get("shortDescription", {}).get("text", "")
+                raw_msg = (msg.get("text") or "").strip()
+                fields = _sarif_message_fields(raw_msg)
+                short_desc = (
+                    (rule_info.get("shortDescription", {}) or {})
+                    .get("text", "")
+                    .strip()
+                )
+                package_name = fields.get("package") or None
+                package_version = fields.get("installed version") or None
+                fixed_version = fields.get("fixed version") or None
+                adv = rule_id if _ADVISORY_RE.match(rule_id or "") else ""
+                if package_name and adv:
+                    title = f"{adv} in {package_name}" + (
+                        f" {package_version}" if package_version else ""
+                    )
+                elif fields.get("message"):
+                    title = fields["message"]
+                elif raw_msg and "\n" not in raw_msg:
+                    title = raw_msg
+                else:
+                    title = short_desc or (raw_msg.splitlines()[0] if raw_msg else "")
                 if not title:
                     title = rule_info.get("name", rule_id or "SARIF Finding")
+                # A paragraph is a description, not a title: keep the first
+                # sentence when the message runs long (Semgrep rule messages).
+                if len(title) > 140:
+                    head = re.split(r"(?<=[.!?])\s", title, maxsplit=1)[0]
+                    title = (
+                        head if 20 <= len(head) <= 200 else title[:137].rstrip() + "..."
+                    )
 
-                # Description from rule fullDescription
+                # Description from rule fullDescription; a longer message
+                # (the full text we shortened into the title) wins.
                 description = rule_info.get("fullDescription", {}).get("text", "")
                 if not description:
-                    description = rule_info.get("shortDescription", {}).get("text", title)
+                    description = rule_info.get("shortDescription", {}).get(
+                        "text", title
+                    )
+                if raw_msg and len(raw_msg) > len(description or ""):
+                    description = raw_msg
 
                 # Severity mapping from level
                 level = result.get("level", "warning")
@@ -2045,20 +2443,34 @@ class SARIFUniversalNormalizer(_Base):
                 if not recommendation:
                     recommendation = rule_info.get("help", {}).get("text", "")
 
-                findings.append(_make_finding(
-                    title=title[:500],
-                    description=description[:2000],
-                    severity=severity,
-                    source_tool=tool_name.lower(),
-                    source_format_str="sarif",
-                    rule_id=rule_id,
-                    cwe_id=cwe_id,
-                    file_path=file_path,
-                    line_number=line_number,
-                    code_snippet=code_snippet,
-                    recommendation=recommendation[:1000],
-                    tags=[tool_name, "sarif"] if tool_name else ["sarif"],
-                ))
+                extra: Dict[str, Any] = {}
+                if package_name:
+                    extra["package_name"] = package_name
+                if package_version:
+                    extra["package_version"] = package_version
+                if adv.upper().startswith("CVE-"):
+                    extra["cve_id"] = adv.upper()
+                if fixed_version and not recommendation:
+                    recommendation = (
+                        f"Upgrade {package_name or 'the package'} to {fixed_version}."
+                    )
+                findings.append(
+                    _make_finding(
+                        title=title[:500],
+                        description=description[:2000],
+                        severity=severity,
+                        source_tool=tool_name.lower(),
+                        source_format_str="sarif",
+                        rule_id=rule_id,
+                        **extra,
+                        cwe_id=cwe_id,
+                        file_path=file_path,
+                        line_number=line_number,
+                        code_snippet=code_snippet,
+                        recommendation=recommendation[:1000],
+                        tags=[tool_name, "sarif"] if tool_name else ["sarif"],
+                    )
+                )
 
         return findings
 
@@ -2068,9 +2480,9 @@ class CycloneDXUniversalNormalizer(_Base):
 
     def can_handle(self, content: bytes, content_type: Optional[str] = None) -> float:
         text = content[:5000].decode("utf-8", errors="ignore")
-        if '"bomFormat"' in text and 'CycloneDX' in text:
+        if '"bomFormat"' in text and "CycloneDX" in text:
             return 0.95
-        if 'cyclonedx' in text.lower() and '"components"' in text:
+        if "cyclonedx" in text.lower() and '"components"' in text:
             return 0.85
         return 0.0
 
@@ -2097,7 +2509,15 @@ class CycloneDXUniversalNormalizer(_Base):
                 if score is not None:
                     try:
                         s = float(score)
-                        severity = "critical" if s >= 9 else "high" if s >= 7 else "medium" if s >= 4 else "low"
+                        severity = (
+                            "critical"
+                            if s >= 9
+                            else "high"
+                            if s >= 7
+                            else "medium"
+                            if s >= 4
+                            else "low"
+                        )
                     except (ValueError, TypeError):
                         pass
                     break
@@ -2114,18 +2534,20 @@ class CycloneDXUniversalNormalizer(_Base):
                 recommendation = adv.get("title", adv.get("url", ""))
                 break
 
-            findings.append(_make_finding(
-                title=title[:500],
-                description=description[:2000],
-                severity=severity,
-                source_tool="cyclonedx",
-                source_format_str="cyclonedx",
-                rule_id=vuln_id,
-                cwe_id=cwes[0] if cwes else None,
-                file_path=component_ref,
-                recommendation=recommendation[:1000],
-                tags=["sbom", "cyclonedx"],
-            ))
+            findings.append(
+                _make_finding(
+                    title=title[:500],
+                    description=description[:2000],
+                    severity=severity,
+                    source_tool="cyclonedx",
+                    source_format_str="cyclonedx",
+                    rule_id=vuln_id,
+                    cwe_id=cwes[0] if cwes else None,
+                    file_path=component_ref,
+                    recommendation=recommendation[:1000],
+                    tags=["sbom", "cyclonedx"],
+                )
+            )
 
         # Also extract components with known vulnerabilities
         for comp in data.get("components", []):
@@ -2143,7 +2565,7 @@ class SPDXUniversalNormalizer(_Base):
         text = content[:5000].decode("utf-8", errors="ignore")
         if '"spdxVersion"' in text or '"SPDX-' in text:
             return 0.90
-        if 'SPDXRef' in text and '"packages"' in text:
+        if "SPDXRef" in text and '"packages"' in text:
             return 0.85
         return 0.0
 
@@ -2158,17 +2580,22 @@ class SPDXUniversalNormalizer(_Base):
             # Check for known vulnerability annotations
             ext_refs = pkg.get("externalRefs", [])
             for ref in ext_refs:
-                if ref.get("referenceCategory") == "SECURITY" or "vulnerability" in str(ref.get("referenceType", "")).lower():
-                    findings.append(_make_finding(
-                        title=f"Vulnerability in {pkg.get('name', 'unknown')}",
-                        description=f"Package: {pkg.get('name')} version {pkg.get('versionInfo', 'unknown')}",
-                        severity="medium",
-                        source_tool="spdx",
-                        source_format_str="spdx",
-                        rule_id=ref.get("referenceLocator", ""),
-                        file_path=pkg.get("name", ""),
-                        tags=["sbom", "spdx"],
-                    ))
+                if (
+                    ref.get("referenceCategory") == "SECURITY"
+                    or "vulnerability" in str(ref.get("referenceType", "")).lower()
+                ):
+                    findings.append(
+                        _make_finding(
+                            title=f"Vulnerability in {pkg.get('name', 'unknown')}",
+                            description=f"Package: {pkg.get('name')} version {pkg.get('versionInfo', 'unknown')}",
+                            severity="medium",
+                            source_tool="spdx",
+                            source_format_str="spdx",
+                            rule_id=ref.get("referenceLocator", ""),
+                            file_path=pkg.get("name", ""),
+                            tags=["sbom", "spdx"],
+                        )
+                    )
         return findings
 
 
@@ -2199,12 +2626,24 @@ class GitleaksScannerNormalizer(_Base):
             return findings
 
         # Gitleaks outputs a JSON array of findings
-        items = parsed if isinstance(parsed, list) else parsed.get("results", parsed.get("findings", []))
+        items = (
+            parsed
+            if isinstance(parsed, list)
+            else parsed.get("results", parsed.get("findings", []))
+        )
 
         for leak in items:
             # Support both PascalCase (v7) and camelCase/lowercase (v8+) keys
-            rule_id = leak.get("RuleID") or leak.get("ruleID") or leak.get("rule", "unknown-rule")
-            description = leak.get("Description") or leak.get("description") or leak.get("match", "")
+            rule_id = (
+                leak.get("RuleID")
+                or leak.get("ruleID")
+                or leak.get("rule", "unknown-rule")
+            )
+            description = (
+                leak.get("Description")
+                or leak.get("description")
+                or leak.get("match", "")
+            )
             file_path = leak.get("File") or leak.get("file", "")
             line = leak.get("StartLine") or leak.get("startLine") or leak.get("line")
             commit = leak.get("Commit") or leak.get("commit", "")
@@ -2218,7 +2657,10 @@ class GitleaksScannerNormalizer(_Base):
             # certain rules like private keys or API tokens are critical
             sev = "high"
             rule_lower = rule_id.lower()
-            if any(kw in rule_lower for kw in ("private", "key", "token", "password", "aws")):
+            if any(
+                kw in rule_lower
+                for kw in ("private", "key", "token", "password", "aws")
+            ):
                 sev = "critical"
 
             title = f"Secret detected: {rule_id}"
@@ -2233,25 +2675,28 @@ class GitleaksScannerNormalizer(_Base):
             if date:
                 desc_parts.append(f"Date: {date}")
 
-            findings.append(_make_finding(
-                title=title[:500],
-                description=" | ".join(desc_parts)[:2000],
-                severity=sev,
-                source_tool="gitleaks",
-                source_format_str="custom",
-                source_id=rule_id,
-                rule_id=rule_id,
-                file_path=file_path,
-                line_number=int(line) if line else None,
-                cwe_id="CWE-798",  # Use of Hard-coded Credentials
-                tags=["secret", "credential", "gitleaks"],
-            ))
+            findings.append(
+                _make_finding(
+                    title=title[:500],
+                    description=" | ".join(desc_parts)[:2000],
+                    severity=sev,
+                    source_tool="gitleaks",
+                    source_format_str="custom",
+                    source_id=rule_id,
+                    rule_id=rule_id,
+                    file_path=file_path,
+                    line_number=int(line) if line else None,
+                    cwe_id="CWE-798",  # Use of Hard-coded Credentials
+                    tags=["secret", "credential", "gitleaks"],
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 26b. pip-audit Parser (JSON — Python dependency CVE audit)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class PipAuditNormalizer(_Base):
     """Parse pip-audit JSON output (`pip-audit --format json`).
@@ -2308,25 +2753,30 @@ class PipAuditNormalizer(_Base):
                     recommendation = f"No upstream fix released for {pkg} {ver}; mitigate via configuration"
 
                 title_id = vid or (cves[0] if cves else "pip-audit-finding")
-                findings.append(_make_finding(
-                    title=f"{title_id}: {pkg}@{ver}",
-                    description=description[:1000] if description else f"Vulnerable dependency {pkg}=={ver}",
-                    severity="high",  # pip-audit only reports known-exploitable CVEs/GHSAs
-                    source_tool="pip-audit",
-                    source_format_str="custom",
-                    rule_id=vid,
-                    cve_id=cves[0] if cves else None,
-                    package_name=pkg,
-                    package_version=ver,
-                    recommendation=recommendation,
-                    tags=([t for t in (cves[1:] + ghsas) if t and t != vid]) or [],
-                ))
+                findings.append(
+                    _make_finding(
+                        title=f"{title_id}: {pkg}@{ver}",
+                        description=description[:1000]
+                        if description
+                        else f"Vulnerable dependency {pkg}=={ver}",
+                        severity="high",  # pip-audit only reports known-exploitable CVEs/GHSAs
+                        source_tool="pip-audit",
+                        source_format_str="custom",
+                        rule_id=vid,
+                        cve_id=cves[0] if cves else None,
+                        package_name=pkg,
+                        package_version=ver,
+                        recommendation=recommendation,
+                        tags=([t for t in (cves[1:] + ghsas) if t and t != vid]) or [],
+                    )
+                )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 27. Claude Code Security Parser (JSON — AI SAST)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class ClaudeCodeSecurityNormalizer(_Base):
     """Parse Claude Code Security AI-SAST JSON findings.
@@ -2341,7 +2791,11 @@ class ClaudeCodeSecurityNormalizer(_Base):
         text = content[:5000].decode("utf-8", errors="ignore")
         if '"claude_code_security"' in text or '"ai_sast"' in text:
             return 0.97
-        if '"reasoning"' in text and '"suggested_patch"' in text and '"confidence"' in text:
+        if (
+            '"reasoning"' in text
+            and '"suggested_patch"' in text
+            and '"confidence"' in text
+        ):
             return 0.85
         if '"findings"' in text and '"claude"' in text.lower():
             return 0.80
@@ -2353,34 +2807,53 @@ class ClaudeCodeSecurityNormalizer(_Base):
         if not parsed:
             return findings
 
-        items = parsed if isinstance(parsed, list) else parsed.get("findings", parsed.get("results", []))
+        items = (
+            parsed
+            if isinstance(parsed, list)
+            else parsed.get("findings", parsed.get("results", []))
+        )
         for f in items:
             sev = str(f.get("severity", "medium")).lower()
-            sev_map = {"critical": "critical", "high": "high", "medium": "medium", "low": "low", "info": "info"}
+            sev_map = {
+                "critical": "critical",
+                "high": "high",
+                "medium": "medium",
+                "low": "low",
+                "info": "info",
+            }
             cwe_raw = f.get("cwe", f.get("cwe_id", ""))
-            cwe = f"CWE-{cwe_raw}" if cwe_raw and not str(cwe_raw).startswith("CWE") else str(cwe_raw) if cwe_raw else None
+            cwe = (
+                f"CWE-{cwe_raw}"
+                if cwe_raw and not str(cwe_raw).startswith("CWE")
+                else str(cwe_raw)
+                if cwe_raw
+                else None
+            )
             cves = _extract_cves(str(f.get("references", "")))
 
-            findings.append(_make_finding(
-                title=f.get("title", f.get("name", "Claude Code Security Finding")),
-                description=f.get("description", f.get("reasoning", "")),
-                severity=sev_map.get(sev, "medium"),
-                source_tool="claude_code_security",
-                source_format_str="custom",
-                rule_id=f.get("rule_id", f.get("check_id", "")),
-                cwe_id=cwe,
-                cve_id=cves[0] if cves else None,
-                file_path=f.get("file_path", f.get("location", {}).get("file", "")),
-                line_number=f.get("line", f.get("location", {}).get("line")),
-                confidence=f.get("confidence", 0.8),
-                tags=["ai-sast", "claude", "logic-flaw"],
-            ))
+            findings.append(
+                _make_finding(
+                    title=f.get("title", f.get("name", "Claude Code Security Finding")),
+                    description=f.get("description", f.get("reasoning", "")),
+                    severity=sev_map.get(sev, "medium"),
+                    source_tool="claude_code_security",
+                    source_format_str="custom",
+                    rule_id=f.get("rule_id", f.get("check_id", "")),
+                    cwe_id=cwe,
+                    cve_id=cves[0] if cves else None,
+                    file_path=f.get("file_path", f.get("location", {}).get("file", "")),
+                    line_number=f.get("line", f.get("location", {}).get("line")),
+                    confidence=f.get("confidence", 0.8),
+                    tags=["ai-sast", "claude", "logic-flaw"],
+                )
+            )
         return findings
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 28. Dependency Combobulator Parser (JSON — Supply Chain)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 class CombobulatorNormalizer(_Base):
     """Parse Dependency Combobulator JSON output.
@@ -2405,7 +2878,11 @@ class CombobulatorNormalizer(_Base):
         if not parsed:
             return findings
 
-        items = parsed if isinstance(parsed, list) else parsed.get("results", parsed.get("findings", []))
+        items = (
+            parsed
+            if isinstance(parsed, list)
+            else parsed.get("results", parsed.get("findings", []))
+        )
         for r in items:
             risk_type = r.get("risk_type", r.get("attack_type", "dependency_confusion"))
             sev = str(r.get("severity", "high")).lower()
@@ -2421,17 +2898,21 @@ class CombobulatorNormalizer(_Base):
                 r.get("description", ""),
             ]
 
-            findings.append(_make_finding(
-                title=f"Supply Chain: {risk_type} — {pkg}",
-                description="\n".join(p for p in desc_parts if p),
-                severity=sev if sev in ("critical", "high", "medium", "low") else "high",
-                source_tool="combobulator",
-                source_format_str="custom",
-                rule_id=r.get("rule_id", risk_type),
-                cwe_id="CWE-427",  # Uncontrolled Search Path
-                file_path=r.get("manifest_file", r.get("lockfile", "")),
-                tags=["supply-chain", "dependency-confusion", risk_type],
-            ))
+            findings.append(
+                _make_finding(
+                    title=f"Supply Chain: {risk_type} — {pkg}",
+                    description="\n".join(p for p in desc_parts if p),
+                    severity=sev
+                    if sev in ("critical", "high", "medium", "low")
+                    else "high",
+                    source_tool="combobulator",
+                    source_format_str="custom",
+                    rule_id=r.get("rule_id", risk_type),
+                    cwe_id="CWE-427",  # Uncontrolled Search Path
+                    file_path=r.get("manifest_file", r.get("lockfile", "")),
+                    tags=["supply-chain", "dependency-confusion", risk_type],
+                )
+            )
         return findings
 
 
@@ -2447,7 +2928,9 @@ class BlackDuckNormalizer(_Base):
         text = content[:5000].decode("utf-8", errors="ignore").lower()
         if "vulnerabilitywithremediation" in text:
             return 0.95
-        if "blackduck" in text and ("componentname" in text or "vulnerabilityname" in text):
+        if "blackduck" in text and (
+            "componentname" in text or "vulnerabilityname" in text
+        ):
             return 0.85
         return 0.0
 
@@ -2462,25 +2945,31 @@ class BlackDuckNormalizer(_Base):
         for it in items:
             if not isinstance(it, dict):
                 continue
-            vuln = it.get("vulnerabilityWithRemediation") or it.get("vulnerability") or {}
+            vuln = (
+                it.get("vulnerabilityWithRemediation") or it.get("vulnerability") or {}
+            )
             comp = it.get("componentName") or it.get("component") or ""
             cver = it.get("componentVersionName") or it.get("componentVersion") or ""
             vname = str(vuln.get("vulnerabilityName") or vuln.get("name") or "").strip()
             cve = vname if vname.upper().startswith("CVE-") else None
-            score = vuln.get("baseScore") or vuln.get("overallScore") or vuln.get("cvss")
-            findings.append(_make_finding(
-                title=f"{vname or 'Black Duck vulnerability'} in {comp}@{cver}".strip(),
-                description=str(vuln.get("description", ""))[:500],
-                severity=str(vuln.get("severity", "medium")).lower(),
-                source_tool="blackduck",
-                source_format_str="blackduck",
-                rule_id=vname or f"bd-{comp}-{cver}",
-                cve_id=cve,
-                cvss_score=float(score) if score not in (None, "") else None,
-                package_name=comp,
-                package_version=cver,
-                recommendation=str(vuln.get("remediationStatus", "")),
-            ))
+            score = (
+                vuln.get("baseScore") or vuln.get("overallScore") or vuln.get("cvss")
+            )
+            findings.append(
+                _make_finding(
+                    title=f"{vname or 'Black Duck vulnerability'} in {comp}@{cver}".strip(),
+                    description=str(vuln.get("description", ""))[:500],
+                    severity=str(vuln.get("severity", "medium")).lower(),
+                    source_tool="blackduck",
+                    source_format_str="blackduck",
+                    rule_id=vname or f"bd-{comp}-{cver}",
+                    cve_id=cve,
+                    cvss_score=float(score) if score not in (None, "") else None,
+                    package_name=comp,
+                    package_version=cver,
+                    recommendation=str(vuln.get("remediationStatus", "")),
+                )
+            )
         return findings
 
 
@@ -2585,7 +3074,13 @@ def auto_detect_scanner(content: bytes) -> Optional[str]:
             if score > best_score:
                 best_score = score
                 best_name = name
-        except (TypeError, AttributeError, ValueError, json.JSONDecodeError, UnicodeDecodeError):
+        except (
+            TypeError,
+            AttributeError,
+            ValueError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ):
             continue
 
     return best_name if best_score >= 0.5 else None
@@ -2613,7 +3108,9 @@ def parse_scanner_output(
     _MAX_CONTENT_SIZE = 500 * 1024 * 1024  # 500 MB hard limit
     if len(content) > _MAX_CONTENT_SIZE:
         logger.error(
-            "Scanner output exceeds size limit (%d > %d bytes)", len(content), _MAX_CONTENT_SIZE
+            "Scanner output exceeds size limit (%d > %d bytes)",
+            len(content),
+            _MAX_CONTENT_SIZE,
         )
         return []
 
@@ -2636,9 +3133,20 @@ def parse_scanner_output(
     # which raises a clean ValueError("malformed scanner output") instead of leaking
     # a raw json.JSONDecodeError stack trace to callers.
     _json_first_scanners = {
-        "zap", "bandit", "snyk", "nuclei", "grype", "trivy",
-        "sonarqube", "checkmarx", "semgrep", "gitleaks",
-        "prowler", "checkov", "dependabot", "sarif",
+        "zap",
+        "bandit",
+        "snyk",
+        "nuclei",
+        "grype",
+        "trivy",
+        "sonarqube",
+        "checkmarx",
+        "semgrep",
+        "gitleaks",
+        "prowler",
+        "checkov",
+        "dependabot",
+        "sarif",
     }
     content_head = content[:4].lstrip()
     is_json_content = content_head.startswith(b"{") or content_head.startswith(b"[")
@@ -2653,7 +3161,9 @@ def parse_scanner_output(
     try:
         findings = normalizer.normalize(content)
         if not isinstance(findings, list):
-            logger.warning("Normalizer %s returned non-list: %s", name, type(findings).__name__)
+            logger.warning(
+                "Normalizer %s returned non-list: %s", name, type(findings).__name__
+            )
             findings = list(findings) if findings else []
     except ValueError:
         # Re-raise ValueError so the API router can convert it to a clean 422
@@ -2662,7 +3172,9 @@ def parse_scanner_output(
     except (OSError, KeyError, RuntimeError, RecursionError) as e:
         logger.error(
             "Normalizer %s crashed on input (%d bytes): %s",
-            name, len(content), type(e).__name__,
+            name,
+            len(content),
+            type(e).__name__,
             exc_info=True,
         )
         raise ValueError("malformed scanner output") from e
@@ -2673,7 +3185,9 @@ def parse_scanner_output(
     if len(findings) > MAX_FINDINGS_PER_PARSE:
         logger.warning(
             "Normalizer %s produced %d findings, truncating to %d (MAX_FINDINGS_PER_PARSE)",
-            name, len(findings), MAX_FINDINGS_PER_PARSE,
+            name,
+            len(findings),
+            MAX_FINDINGS_PER_PARSE,
         )
         findings = findings[:MAX_FINDINGS_PER_PARSE]
 
@@ -2697,7 +3211,16 @@ def parse_scanner_output(
 def get_supported_scanners() -> Dict[str, List[str]]:
     """Return supported scanners grouped by category."""
     return {
-        "sast": ["checkmarx", "sonarqube", "bandit", "fortify", "veracode", "semgrep", "gitlab_sast", "claude_code_security"],
+        "sast": [
+            "checkmarx",
+            "sonarqube",
+            "bandit",
+            "fortify",
+            "veracode",
+            "semgrep",
+            "gitlab_sast",
+            "claude_code_security",
+        ],
         "dast": ["zap", "burp", "nikto", "nuclei", "acunetix"],
         "sca": ["snyk", "dependabot", "grype", "trivy"],
         "supply_chain": ["combobulator"],
@@ -2712,6 +3235,7 @@ def get_supported_scanners() -> Dict[str, List[str]]:
 # ═══════════════════════════════════════════════════════════════════════════
 # pip-audit → SARIF v2.1.0 Converter
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def pip_audit_to_sarif(pip_audit_json: bytes) -> Dict[str, Any]:
     """Convert pip-audit JSON output to SARIF v2.1.0 format.
@@ -2742,17 +3266,19 @@ def pip_audit_to_sarif(pip_audit_json: bytes) -> Dict[str, Any]:
         return {
             "$schema": _SARIF_SCHEMA,
             "version": _SARIF_VERSION,
-            "runs": [{
-                "tool": {
-                    "driver": {
-                        "name": "pip-audit",
-                        "informationUri": "https://github.com/pypa/pip-audit",
-                        "version": "unknown",
-                        "rules": [],
-                    }
-                },
-                "results": [],
-            }],
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "pip-audit",
+                            "informationUri": "https://github.com/pypa/pip-audit",
+                            "version": "unknown",
+                            "rules": [],
+                        }
+                    },
+                    "results": [],
+                }
+            ],
         }
 
     parsed = _parse_json_safe(pip_audit_json)
@@ -2797,17 +3323,21 @@ def pip_audit_to_sarif(pip_audit_json: bytes) -> Dict[str, Any]:
                     "id": vid,
                     "name": vid.replace("-", "_"),
                     "shortDescription": {
-                        "text": description[:200] if description else f"Vulnerable dependency ({vid})"
+                        "text": description[:200]
+                        if description
+                        else f"Vulnerable dependency ({vid})"
                     },
                     "fullDescription": {
-                        "text": description[:1000] if description else f"Vulnerable dependency ({vid})"
+                        "text": description[:1000]
+                        if description
+                        else f"Vulnerable dependency ({vid})"
                     },
                     "helpUri": (
                         f"https://github.com/advisories/{vid}"
                         if vid.upper().startswith("GHSA-")
                         else f"https://nvd.nist.gov/vuln/detail/{cves[0]}"
                         if cves
-                        else f"https://github.com/pypa/pip-audit"
+                        else "https://github.com/pypa/pip-audit"
                     ),
                     "properties": {
                         "aliases": aliases,
@@ -2895,7 +3425,9 @@ def pip_audit_to_sarif(pip_audit_json: bytes) -> Dict[str, Any]:
     }
     logger.info(
         "pip_audit_to_sarif: %d deps → %d results, %d unique rules",
-        len(deps), len(results), len(rules),
+        len(deps),
+        len(results),
+        len(rules),
     )
     return sarif
 
@@ -2903,6 +3435,7 @@ def pip_audit_to_sarif(pip_audit_json: bytes) -> Dict[str, Any]:
 # ═══════════════════════════════════════════════════════════════════════════
 # Cross-Scanner Deduplication
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def dedup_cross_scanner(
     findings: List[Dict[str, Any]],
@@ -2990,7 +3523,7 @@ def dedup_cross_scanner(
             if tool and tool not in seen_sources:
                 seen_sources.add(tool)
                 sources.append(tool)
-            for s in (f.get("sources") or []):
+            for s in f.get("sources") or []:
                 if s and s not in seen_sources:
                     seen_sources.add(s)
                     sources.append(s)
@@ -3009,9 +3542,7 @@ def dedup_cross_scanner(
             if not description:
                 description = f.get("description") or ""
             if not recommendation:
-                recommendation = (
-                    f.get("recommendation") or f.get("remediation") or ""
-                )
+                recommendation = f.get("recommendation") or f.get("remediation") or ""
 
         # Merge tags (unique, sorted for determinism).
         all_tags: set = set(base.get("tags") or [])

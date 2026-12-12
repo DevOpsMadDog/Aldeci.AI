@@ -36,10 +36,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
-          {/* No login gate. The API key comes from configuration — an auth wall
-              between an operator and their own console buys nothing here and
-              costs a step. Real authorization stays in the API, where it is
-              enforced rather than merely displayed. */}
+          {/* Console renders its own SignIn when no credential is present. Real
+              authorization stays in the API, where it is enforced on every request. */}
           {USE_LEGACY_UI ? <App /> : <Console />}
         </AuthProvider>
         <Toaster
