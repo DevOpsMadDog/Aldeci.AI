@@ -12,13 +12,8 @@ from __future__ import annotations
 
 import csv
 import io
-import os
 
 import pytest
-
-os.environ.setdefault("FIXOPS_MODE", "dev")
-os.environ.setdefault("FIXOPS_API_TOKEN", "test-token")
-
 from core.cloud_security_findings_engine import CloudSecurityFindingsEngine
 
 ORG = "org-export-test"
@@ -52,14 +47,27 @@ def _ingest(engine, overrides=None):
 # Engine-level tests
 # ---------------------------------------------------------------------------
 
+
 def test_export_csv_has_header_row(engine):
     _ingest(engine)
     csv_str = engine.export_findings_csv(org_id=ORG)
     reader = csv.DictReader(io.StringIO(csv_str))
     expected = {
-        "id", "org_id", "provider", "account_id", "region", "resource_type",
-        "resource_id", "finding_title", "finding_type", "severity", "status",
-        "cvss_score", "remediation", "detected_at", "resolved_at",
+        "id",
+        "org_id",
+        "provider",
+        "account_id",
+        "region",
+        "resource_type",
+        "resource_id",
+        "finding_title",
+        "finding_type",
+        "severity",
+        "status",
+        "cvss_score",
+        "remediation",
+        "detected_at",
+        "resolved_at",
     }
     assert expected == set(reader.fieldnames)
 
@@ -86,7 +94,7 @@ def test_export_csv_severity_filter(engine):
 
 def test_export_csv_empty_org_returns_header_only(engine):
     csv_str = engine.export_findings_csv(org_id="nonexistent-org")
-    lines = [l for l in csv_str.splitlines() if l.strip()]
+    lines = [line for line in csv_str.splitlines() if line.strip()]
     # Only the header row, no data rows
     assert len(lines) == 1
     assert "id" in lines[0]
@@ -97,34 +105,36 @@ def test_export_csv_empty_org_returns_header_only(engine):
 # HTTP endpoint tests
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
-def client(tmp_path):
-    from fastapi.testclient import TestClient
-    from fastapi import FastAPI
-    import sys
-
-    # Patch engine to use tmp_path DB
+def client(engine, tmp_path, monkeypatch):
     import apps.api.cloud_security_findings_router as mod
-    mod._engine = CloudSecurityFindingsEngine(db_path=str(tmp_path / "http_export.db"))
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
 
+    monkeypatch.setenv("FIXOPS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(mod, "_engine", engine)
     app = FastAPI()
     app.include_router(mod.router)
-
-    # Bypass auth for tests
-    from apps.api.auth_deps import api_key_auth
-    app.dependency_overrides[api_key_auth] = lambda: None
-
-    yield TestClient(app)
-
-    # Cleanup override
-    mod._engine = None
-    app.dependency_overrides.clear()
+    with TestClient(app) as http:
+        yield http
 
 
-def test_export_csv_endpoint_status_and_content_type(client, tmp_path):
-    # Seed a finding directly into the patched engine
-    import apps.api.cloud_security_findings_router as mod
-    mod._engine.ingest_finding(
+def _export(client, org_id):
+    from core.key_manager import KeyManager
+
+    _, key = KeyManager().create_key(
+        user_id="export-reader",
+        name="csv-test",
+        org_id=org_id,
+        role="viewer",
+        scopes=["read:findings"],
+    )
+    return client.get("/api/v1/cloud-findings/export/csv", headers={"X-API-Key": key})
+
+
+def test_export_csv_endpoint_status_and_content_type(client, engine):
+    engine.ingest_finding(
         org_id="org-http",
         provider="gcp",
         account_id="proj-001",
@@ -137,13 +147,17 @@ def test_export_csv_endpoint_status_and_content_type(client, tmp_path):
         cvss_score=9.1,
         remediation="Restrict firewall",
     )
-    resp = client.get("/api/v1/cloud-findings/export/csv?org_id=org-http")
+    resp = _export(client, "org-http")
     assert resp.status_code == 200
     assert "text/csv" in resp.headers["content-type"]
+    rows = list(csv.DictReader(io.StringIO(resp.text)))
+    assert [(row["org_id"], row["resource_id"]) for row in rows] == [
+        ("org-http", "instance-1")
+    ]
 
 
 def test_export_csv_endpoint_content_disposition_contains_org(client):
-    resp = client.get("/api/v1/cloud-findings/export/csv?org_id=my-tenant")
+    resp = _export(client, "my-tenant")
     assert resp.status_code == 200
     cd = resp.headers.get("content-disposition", "")
     assert "my-tenant" in cd

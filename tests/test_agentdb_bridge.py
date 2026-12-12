@@ -21,8 +21,8 @@ from trustgraph.agentdb_bridge import (  # noqa: E402
     AgentDBSearchResult,
     _cosine,
     _HashEmbeddingProvider,
+    _MiniLMEmbeddingProvider,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixture: an isolated AgentDB-style SQLite DB for each test
@@ -81,7 +81,9 @@ def isolated_bridge(tmp_path) -> AgentDBBridge:
 # ---------------------------------------------------------------------------
 
 
-def test_dual_write_persists_event_with_embedding(isolated_bridge: AgentDBBridge) -> None:
+def test_dual_write_persists_event_with_embedding(
+    isolated_bridge: AgentDBBridge,
+) -> None:
     """A finding event ends up as a memory_entries row with a 384-dim embedding."""
     ok = isolated_bridge.dual_write(
         event_type="finding.created",
@@ -161,7 +163,9 @@ def test_semantic_search_returns_ranked_hits_under_100ms(
     assert results, "expected at least one semantic hit"
     assert all(isinstance(r, AgentDBSearchResult) for r in results)
     # Latency target from the mission brief: under 100ms.
-    assert elapsed_ms < 100.0, f"semantic_search took {elapsed_ms:.1f}ms (target <100ms)"
+    assert (
+        elapsed_ms < 100.0
+    ), f"semantic_search took {elapsed_ms:.1f}ms (target <100ms)"
     # Results must be sorted descending by similarity.
     sims = [r.similarity for r in results]
     assert sims == sorted(sims, reverse=True)
@@ -169,13 +173,15 @@ def test_semantic_search_returns_ranked_hits_under_100ms(
     assert len(results) == 3
     # The SQL-injection entry must be in the result set.
     titles = [r.content for r in results]
-    assert any("SQL injection" in t for t in titles), \
-        f"expected SQL injection entry in results, got: {titles}"
+    assert any(
+        "SQL injection" in t for t in titles
+    ), f"expected SQL injection entry in results, got: {titles}"
     # The unrelated "Outdated TLS configuration" entry must rank LOWEST.
     sql_score = next(r.similarity for r in results if "SQL injection" in r.content)
     tls_score = next(r.similarity for r in results if "TLS configuration" in r.content)
-    assert sql_score >= tls_score, \
-        f"SQL injection ({sql_score}) should outrank TLS ({tls_score})"
+    assert (
+        sql_score >= tls_score
+    ), f"SQL injection ({sql_score}) should outrank TLS ({tls_score})"
     # And the default min_similarity=0.0 contract: irrelevant items get filtered
     # out so callers don't see noise. Re-query without overriding the floor.
     relevant_only = isolated_bridge.semantic_search(
@@ -320,3 +326,94 @@ def test_hash_embedder_is_deterministic_and_normalized() -> None:
     # L2 norm ≈ 1
     norm_sq = sum(x * x for x in v1)
     assert abs(norm_sq - 1.0) < 1e-6
+
+
+def test_offline_recall_survives_timestamp_changes(isolated_bridge):
+    """Changing volatile metadata must not randomize the matching title."""
+    bridge = isolated_bridge
+    for namespace, title in (
+        ("office", "Plan the cafeteria menu"),
+        ("other", "Reconcile payroll figures"),
+    ):
+        assert bridge.dual_write(
+            event_type="note",
+            namespace=namespace,
+            payload={"id": "other", "title": title},
+        )
+    scores = []
+    for clock in range(25):
+        assert bridge.dual_write(
+            event_type="note",
+            namespace="office",
+            payload={
+                "id": "report",
+                "title": "Reconcile payroll figures",
+                "completed_at_ms": 1730000000000 + clock,
+            },
+        )
+        hits = bridge.semantic_search(
+            "payroll_FIGURES", namespace="office", min_similarity=0.15
+        )
+        assert [(r.namespace, r.key) for r in hits] == [("office", "note:report")]
+        scores.append(hits[0].similarity)
+    assert len(set(scores)) == 1
+    assert bridge.semantic_search("   ", namespace="office") == []
+    assert not bridge.semantic_search(
+        "payroll figures", namespace="office", min_similarity=1
+    )
+
+
+def test_stored_hash_is_not_compared_with_model_vectors(isolated_bridge):
+    """A model becoming available must not make older offline notes disappear."""
+    bridge = isolated_bridge
+    assert bridge.dual_write(
+        event_type="note",
+        payload={"id": "a", "title": "Schedule payroll reconciliation"},
+        namespace="office",
+    )
+
+    class LocalModel:
+        name = "unit-local-model"
+        dim = 384
+
+        def embed(self, text):
+            return [1.0] + [0.0] * 383
+
+    bridge.embedder = LocalModel()
+    assert bridge.dual_write(
+        event_type="note",
+        payload={"id": "b", "title": "Close books"},
+        namespace="office",
+    )
+    hits = bridge.semantic_search(
+        "payroll reconciliation", namespace="office", min_similarity=0.15
+    )
+    assert [hit.key for hit in hits] == ["note:b", "note:a"]
+    assert hits[0].similarity == 1
+    assert 0.15 < hits[1].similarity < 1
+
+
+def test_encode_failure_preserves_real_model_label(isolated_bridge):
+    class UnavailableModel:
+        def encode(self, *args, **kwargs):
+            raise RuntimeError("local model unavailable")
+
+    bridge = isolated_bridge
+    provider = _MiniLMEmbeddingProvider()
+    provider._load_attempted = True
+    provider._model = UnavailableModel()
+    bridge.embedder = provider
+    assert bridge.dual_write(
+        event_type="note",
+        namespace="office",
+        payload={"id": "note1", "title": "Monthly payroll reconciliation"},
+    )
+    hits = bridge.semantic_search("PAYROLL", namespace="office", min_similarity=0.15)
+    assert len(hits) == 1
+    assert hits[0].metadata["embedder"] == _HashEmbeddingProvider.name
+    outcome = bridge.reindex_all()
+    assert outcome["failed"] == 1 and outcome["reindexed"] == 0
+    with sqlite3.connect(bridge.db_path) as db:
+        assert db.execute("SELECT embedding_model FROM memory_entries").fetchone() == (
+            _HashEmbeddingProvider.name,
+        )
