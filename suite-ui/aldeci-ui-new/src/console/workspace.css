@@ -85,7 +85,7 @@
   border-radius: 3px;
   overflow: hidden;
 }
-.cc-meter > i { background: #54dac3; height: 100%; }
+.cc-meter > i { display: block; background: #54dac3; height: 100%; }
 .cc-handoff dl {
   display: flex;
   gap: 8px 18px;

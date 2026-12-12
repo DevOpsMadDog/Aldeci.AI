@@ -426,6 +426,12 @@ try {
         const metric = handoff.getByText(label, { exact: true }).locator("..");
         await metric.getByText(value, { exact: true }).waitFor();
       }
+      const meter = handoff.locator(".cc-meter");
+      const track = await meter.boundingBox();
+      const fill = await meter.locator("i").boundingBox();
+      assert(track && fill && track.height > 0 && track.width > 0, "Missing handoff meter");
+      assert.equal(fill.height, track.height);
+      assert(Math.abs(fill.width - track.width * 0.51) < 1, "Handoff meter should show 51% complete");
     };
     await overview();
     await capture("Command-Centre", width);

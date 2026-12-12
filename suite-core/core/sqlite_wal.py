@@ -1,9 +1,12 @@
 """Open SQLite files safely when several processes enable WAL at startup."""
 
-import math
 import sqlite3
 from pathlib import Path
 from time import monotonic, sleep
+
+# SQLite's busy handler takes a signed 32-bit millisecond count. A larger
+# PRAGMA value can turn the timeout into zero instead of reporting an error.
+_MAX_BUSY_SECONDS = (2**31 - 1) / 1000
 
 
 def connect_wal(database: str | Path, *, timeout: float = 5.0) -> sqlite3.Connection:
@@ -13,8 +16,10 @@ def connect_wal(database: str | Path, *, timeout: float = 5.0) -> sqlite3.Connec
     busy handler. Use one bounded retry budget for that operation only, then
     restore the normal busy timeout for the caller's queries.
     """
-    if not math.isfinite(timeout) or timeout < 0:
-        raise ValueError("timeout must be finite and non-negative")
+    if not 0 <= timeout <= _MAX_BUSY_SECONDS:
+        raise ValueError(
+            f"timeout must be finite and non-negative, at most {_MAX_BUSY_SECONDS} seconds"
+        )
 
     conn = sqlite3.connect(str(database), timeout=0)
     try:

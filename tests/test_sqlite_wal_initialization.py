@@ -102,7 +102,17 @@ def test_wal_refusal_is_not_silently_accepted():
         sqlite_wal.connect_wal(":memory:")
 
 
-@pytest.mark.parametrize("timeout", [-1, float("inf"), float("nan")])
+@pytest.mark.parametrize(
+    ("seconds", "milliseconds"), [(0, 0), (0.125, 125), (2147483.647, 2147483647)]
+)
+def test_busy_timeout_is_preserved_at_supported_limits(tmp_path, seconds, milliseconds):
+    with closing(sqlite_wal.connect_wal(tmp_path / "limits.db", timeout=seconds)) as db:
+        assert db.execute("PRAGMA busy_timeout").fetchone() == (milliseconds,)
+
+
+@pytest.mark.parametrize(
+    "timeout", [-1, float("inf"), float("nan"), 2147483.648, 1e308, 10**500]
+)
 def test_invalid_retry_budgets_are_rejected_before_open(tmp_path, timeout):
     path = tmp_path / "invalid.db"
     with pytest.raises(ValueError, match="finite and non-negative"):
