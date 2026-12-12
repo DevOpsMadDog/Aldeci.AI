@@ -67,8 +67,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { PageHeader } from "@/components/shared/page-header";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { cn } from "@/lib/utils";
+import { API_BASE_URL } from "@/lib/api-config";
 
-const API = import.meta.env.VITE_API_URL || "";
+const API =API_BASE_URL;
 
 // ═══════════════════════════════════════════════════════════
 // Types

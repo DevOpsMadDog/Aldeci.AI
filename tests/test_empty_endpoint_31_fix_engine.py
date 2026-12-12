@@ -11,24 +11,32 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+# This check deliberately builds the full platform app (that is what
+# "router is mounted" means); a cold build takes longer than the 10s
+# per-test budget used for unit-level engine tests.
+pytestmark = pytest.mark.timeout(240)
+
 
 @pytest.fixture(scope="module")
 def client():
     from apps.api.app import create_app
+
     return TestClient(create_app(), raise_server_exceptions=False)
 
 
 def test_fix_engine_templates_reachable(client):
     """GET /api/v1/fix-engine/templates must return 200 or 401 (auth), not 404/501."""
     resp = client.get("/api/v1/fix-engine/templates")
-    assert resp.status_code not in (404, 501), (
-        f"fix_engine_router templates not mounted — got {resp.status_code}"
-    )
+    assert resp.status_code not in (
+        404,
+        501,
+    ), f"fix_engine_router templates not mounted — got {resp.status_code}"
 
 
 def test_fix_engine_playbooks_reachable(client):
     """GET /api/v1/fix-engine/playbooks must return 200 or 401, not 404/501."""
     resp = client.get("/api/v1/fix-engine/playbooks")
-    assert resp.status_code not in (404, 501), (
-        f"fix_engine_router playbooks not mounted — got {resp.status_code}"
-    )
+    assert resp.status_code not in (
+        404,
+        501,
+    ), f"fix_engine_router playbooks not mounted — got {resp.status_code}"

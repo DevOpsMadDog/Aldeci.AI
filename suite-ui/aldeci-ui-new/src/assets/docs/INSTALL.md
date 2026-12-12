@@ -29,16 +29,18 @@ Once the stack is healthy, open your browser:
 http://localhost:3000/executive
 ```
 
-Default API token (set in `docker-compose.yml`):
-
-```
-aldeci-demo-token
-```
-
-Use this token in any API call:
+There is no default API token. If you do not set `FIXOPS_API_TOKEN`, the
+container generates a random one on first start, prints it once in the logs and
+stores it in the data volume (`/app/data/.api_token`, mode 600):
 
 ```bash
-curl -H "X-API-Key: aldeci-demo-token" http://localhost:8000/health
+docker compose exec aldeci cat /app/data/.api_token
+```
+
+Use it in any API call:
+
+```bash
+curl -H "X-API-Key: $TOKEN" http://localhost:8000/api/v1/auth/me
 ```
 
 ## Set a Custom Token
@@ -60,7 +62,7 @@ Required variables:
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `FIXOPS_API_TOKEN` | API authentication token | `aldeci-demo-token` |
+| `FIXOPS_API_TOKEN` | API authentication token | generated on first start |
 | `FIXOPS_JWT_SECRET` | JWT signing secret | _(empty — set in prod)_ |
 | `ALDECI_PORT` | API port | `8000` |
 | `ALDECI_UI_PORT` | UI port | `3000` |

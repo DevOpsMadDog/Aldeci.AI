@@ -4,6 +4,7 @@ Audit and compliance database manager using SQLite.
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -33,11 +34,16 @@ class AuditDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Create or migrate the schema atomically across concurrent workers."""
+        with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
+            # executescript can commit a pending transaction, so take the
+            # writer lock inside the script, before checking the schema.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS audit_logs (
                     id TEXT PRIMARY KEY,
                     event_type TEXT NOT NULL,
@@ -49,7 +55,8 @@ class AuditDB:
                     details TEXT,
                     ip_address TEXT,
                     user_agent TEXT,
-                    timestamp TEXT NOT NULL
+                    timestamp TEXT NOT NULL,
+                    org_id TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS compliance_frameworks (
@@ -78,22 +85,15 @@ class AuditDB:
                 CREATE INDEX IF NOT EXISTS idx_audit_logs_event_type ON audit_logs(event_type);
                 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
                 CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
-            """
-            )
-            # AUTHZ-VULN-09: Add org_id column if it doesn't exist (safe migration)
-            try:
-                conn.execute("ALTER TABLE audit_logs ADD COLUMN org_id TEXT")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_org_id ON audit_logs(org_id)")
-                conn.commit()
-            except Exception:
-                pass  # Column already exists — ignore
-            conn.executescript("""
                 CREATE INDEX IF NOT EXISTS idx_compliance_controls_framework ON compliance_controls(framework_id);
             """
             )
-            conn.commit()
-        finally:
-            conn.close()
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(audit_logs)")}
+            if "org_id" not in cols:
+                conn.execute("ALTER TABLE audit_logs ADD COLUMN org_id TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_logs_org_id ON audit_logs(org_id)"
+            )
 
     def create_audit_log(self, log: AuditLog) -> AuditLog:
         """Create audit log entry."""

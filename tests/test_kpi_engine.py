@@ -14,26 +14,22 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
-from unittest.mock import MagicMock, patch
+from datetime import datetime, timezone
 
 import pytest
 
 sys.path.insert(0, "suite-core")
 sys.path.insert(0, "suite-api")
 
-from core.kpi_engine import (
+from core.kpi_engine import (  # noqa: E402
+    _KPI_DEFINITIONS,
     KPI,
     KPICategory,
     KPIEngine,
     KPIHealth,
-    KPIHealthStatus,
     KPITarget,
     KPITrend,
-    _KPI_DEFINITIONS,
 )
-
 
 # ============================================================================
 # FIXTURES
@@ -49,9 +45,28 @@ def engine() -> KPIEngine:
 
 
 @pytest.fixture
-def client(authenticated_client):
-    """Use shared authenticated client fixture."""
-    return authenticated_client
+def client(monkeypatch, tmp_path):
+    """Minimal app with only the KPI router.
+
+    Building the full platform app (~8k routes) per test exceeded the CI
+    timeout and broke when earlier modules reloaded pydantic models. Auth is
+    overridden here; enforcement is covered by the auth test suites.
+    """
+    from apps.api import kpi_router as kr
+    from apps.api.auth_deps import api_key_auth
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(
+        kr, "_engine", KPIEngine(db_path=str(tmp_path / "router_kpi.db"))
+    )
+    app = FastAPI()
+    app.include_router(kr.router)
+    app.dependency_overrides[api_key_auth] = lambda: {
+        "sub": "test",
+        "org_id": "default",
+    }
+    return TestClient(app)
 
 
 # ============================================================================
@@ -75,7 +90,9 @@ class TestKPIEngineInit:
 
 class TestRecordKPI:
     def test_record_returns_kpi_model(self, engine: KPIEngine) -> None:
-        kpi = engine.record_kpi("mttd_minutes", 45.0, KPICategory.DETECTION, org_id="org1")
+        kpi = engine.record_kpi(
+            "mttd_minutes", 45.0, KPICategory.DETECTION, org_id="org1"
+        )
         assert isinstance(kpi, KPI)
         assert kpi.name == "mttd_minutes"
         assert kpi.value == 45.0
@@ -139,36 +156,52 @@ class TestGetCurrentKPIs:
         assert kpis == []
 
     def test_returns_only_latest_value(self, engine: KPIEngine) -> None:
-        engine.record_kpi("mttd_minutes", 100.0, KPICategory.DETECTION, org_id="org-latest")
-        engine.record_kpi("mttd_minutes", 50.0, KPICategory.DETECTION, org_id="org-latest")
+        engine.record_kpi(
+            "mttd_minutes", 100.0, KPICategory.DETECTION, org_id="org-latest"
+        )
+        engine.record_kpi(
+            "mttd_minutes", 50.0, KPICategory.DETECTION, org_id="org-latest"
+        )
         kpis = engine.get_current_kpis(org_id="org-latest")
         mttd = [k for k in kpis if k.name == "mttd_minutes"]
         assert len(mttd) == 1
         assert mttd[0].value == 50.0
 
     def test_includes_target(self, engine: KPIEngine) -> None:
-        engine.record_kpi("scan_coverage_pct", 90.0, KPICategory.COVERAGE, org_id="org-t")
+        engine.record_kpi(
+            "scan_coverage_pct", 90.0, KPICategory.COVERAGE, org_id="org-t"
+        )
         kpis = engine.get_current_kpis(org_id="org-t")
         cov = next(k for k in kpis if k.name == "scan_coverage_pct")
         assert cov.target is not None
         assert cov.target == 95.0
 
     def test_trend_stable_on_single_point(self, engine: KPIEngine) -> None:
-        engine.record_kpi("false_positive_rate_pct", 5.0, KPICategory.EFFICIENCY, org_id="org-trend")
+        engine.record_kpi(
+            "false_positive_rate_pct", 5.0, KPICategory.EFFICIENCY, org_id="org-trend"
+        )
         kpis = engine.get_current_kpis(org_id="org-trend")
         fp = next(k for k in kpis if k.name == "false_positive_rate_pct")
         assert fp.trend == KPITrend.STABLE
 
     def test_trend_down_when_value_decreases(self, engine: KPIEngine) -> None:
-        engine.record_kpi("mttd_minutes", 80.0, KPICategory.DETECTION, org_id="org-down")
-        engine.record_kpi("mttd_minutes", 40.0, KPICategory.DETECTION, org_id="org-down")
+        engine.record_kpi(
+            "mttd_minutes", 80.0, KPICategory.DETECTION, org_id="org-down"
+        )
+        engine.record_kpi(
+            "mttd_minutes", 40.0, KPICategory.DETECTION, org_id="org-down"
+        )
         kpis = engine.get_current_kpis(org_id="org-down")
         mttd = next(k for k in kpis if k.name == "mttd_minutes")
         assert mttd.trend == KPITrend.DOWN
 
     def test_trend_up_when_value_increases(self, engine: KPIEngine) -> None:
-        engine.record_kpi("scan_coverage_pct", 60.0, KPICategory.COVERAGE, org_id="org-up")
-        engine.record_kpi("scan_coverage_pct", 85.0, KPICategory.COVERAGE, org_id="org-up")
+        engine.record_kpi(
+            "scan_coverage_pct", 60.0, KPICategory.COVERAGE, org_id="org-up"
+        )
+        engine.record_kpi(
+            "scan_coverage_pct", 85.0, KPICategory.COVERAGE, org_id="org-up"
+        )
         kpis = engine.get_current_kpis(org_id="org-up")
         cov = next(k for k in kpis if k.name == "scan_coverage_pct")
         assert cov.trend == KPITrend.UP
@@ -201,7 +234,9 @@ class TestGetKPITrend:
         assert len(trend_30) >= len(trend_0)
 
     def test_returns_timestamp_and_value_keys(self, engine: KPIEngine) -> None:
-        engine.record_kpi("compliance_score_pct", 88.0, KPICategory.COMPLIANCE, org_id="org-keys")
+        engine.record_kpi(
+            "compliance_score_pct", 88.0, KPICategory.COMPLIANCE, org_id="org-keys"
+        )
         trend = engine.get_kpi_trend("compliance_score_pct", org_id="org-keys", days=30)
         assert len(trend) == 1
         assert "timestamp" in trend[0]
@@ -231,7 +266,8 @@ class TestSetTarget:
         engine.set_target("patch_rate_pct", 95.0, 80.0, 70.0, higher_is_better=True)
         conn = engine._get_conn()
         row = conn.execute(
-            "SELECT higher_is_better FROM kpi_targets WHERE kpi_name=?", ("patch_rate_pct",)
+            "SELECT higher_is_better FROM kpi_targets WHERE kpi_name=?",
+            ("patch_rate_pct",),
         ).fetchone()
         conn.close()
         assert row[0] == 1
@@ -240,35 +276,45 @@ class TestSetTarget:
 class TestGetKPIHealth:
     def test_green_when_above_yellow_threshold(self, engine: KPIEngine) -> None:
         engine.set_target("scan_coverage_pct", 95.0, 76.0, 57.0, higher_is_better=True)
-        engine.record_kpi("scan_coverage_pct", 90.0, KPICategory.COVERAGE, org_id="org-green")
+        engine.record_kpi(
+            "scan_coverage_pct", 90.0, KPICategory.COVERAGE, org_id="org-green"
+        )
         health = engine.get_kpi_health(org_id="org-green")
         h = next(h for h in health if h.name == "scan_coverage_pct")
         assert h.health == KPIHealth.GREEN
 
     def test_yellow_when_between_thresholds(self, engine: KPIEngine) -> None:
         engine.set_target("scan_coverage_pct", 95.0, 76.0, 57.0, higher_is_better=True)
-        engine.record_kpi("scan_coverage_pct", 65.0, KPICategory.COVERAGE, org_id="org-yellow")
+        engine.record_kpi(
+            "scan_coverage_pct", 65.0, KPICategory.COVERAGE, org_id="org-yellow"
+        )
         health = engine.get_kpi_health(org_id="org-yellow")
         h = next(h for h in health if h.name == "scan_coverage_pct")
         assert h.health == KPIHealth.YELLOW
 
     def test_red_when_below_red_threshold(self, engine: KPIEngine) -> None:
         engine.set_target("scan_coverage_pct", 95.0, 76.0, 57.0, higher_is_better=True)
-        engine.record_kpi("scan_coverage_pct", 40.0, KPICategory.COVERAGE, org_id="org-red")
+        engine.record_kpi(
+            "scan_coverage_pct", 40.0, KPICategory.COVERAGE, org_id="org-red"
+        )
         health = engine.get_kpi_health(org_id="org-red")
         h = next(h for h in health if h.name == "scan_coverage_pct")
         assert h.health == KPIHealth.RED
 
     def test_lower_is_better_green(self, engine: KPIEngine) -> None:
         engine.set_target("mttd_minutes", 60.0, 72.0, 84.0, higher_is_better=False)
-        engine.record_kpi("mttd_minutes", 45.0, KPICategory.DETECTION, org_id="org-lb-green")
+        engine.record_kpi(
+            "mttd_minutes", 45.0, KPICategory.DETECTION, org_id="org-lb-green"
+        )
         health = engine.get_kpi_health(org_id="org-lb-green")
         h = next(h for h in health if h.name == "mttd_minutes")
         assert h.health == KPIHealth.GREEN
 
     def test_lower_is_better_red(self, engine: KPIEngine) -> None:
         engine.set_target("mttd_minutes", 60.0, 72.0, 84.0, higher_is_better=False)
-        engine.record_kpi("mttd_minutes", 120.0, KPICategory.DETECTION, org_id="org-lb-red")
+        engine.record_kpi(
+            "mttd_minutes", 120.0, KPICategory.DETECTION, org_id="org-lb-red"
+        )
         health = engine.get_kpi_health(org_id="org-lb-red")
         h = next(h for h in health if h.name == "mttd_minutes")
         assert h.health == KPIHealth.RED
@@ -340,7 +386,14 @@ class TestListKPIDefinitions:
 
     def test_each_definition_has_required_keys(self, engine: KPIEngine) -> None:
         defs = engine.list_kpi_definitions()
-        required_keys = {"name", "display_name", "unit", "category", "higher_is_better", "default_target"}
+        required_keys = {
+            "name",
+            "display_name",
+            "unit",
+            "category",
+            "higher_is_better",
+            "default_target",
+        }
         for d in defs:
             assert required_keys.issubset(d.keys()), f"Missing keys in: {d}"
 
@@ -388,7 +441,9 @@ class TestKPIRouterCurrentEndpoint:
         tmpdir = tempfile.mkdtemp()
         db_path = os.path.join(tmpdir, "api_kpi.db")
         eng = KPIEngine(db_path=db_path)
-        eng.record_kpi("scan_coverage_pct", 91.0, KPICategory.COVERAGE, org_id="api-reflect")
+        eng.record_kpi(
+            "scan_coverage_pct", 91.0, KPICategory.COVERAGE, org_id="api-reflect"
+        )
         monkeypatch.setattr("apps.api.kpi_router._engine", eng)
         resp = client.get("/api/v1/kpis/current?org_id=api-reflect")
         assert resp.status_code == 200

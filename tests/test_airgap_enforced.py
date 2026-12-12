@@ -9,18 +9,15 @@ AC-005-04: all of the above asserted without real network (monkeypatch / inspect
 AC-005-05: default mode (unset) behaviour unchanged — no regression.
 
 Run:
-    PYTHONPATH=".:suite-api:suite-core:suite-attack:suite-feeds:suite-integrations:suite-evidence-risk:archive/legacy:archive/enterprise_legacy" \
-    pytest tests/test_airgap_enforced.py -v --timeout=30
+    PYTHONPATH=".:suite-api:suite-core:suite-attack:suite-feeds:suite-integrations:suite-evidence-risk" \
+    pytest tests/test_airgap_enforced.py -v --timeout=180
 """
 
 from __future__ import annotations
 
-import importlib
 import os
 import sys
 from pathlib import Path
-from types import ModuleType
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -48,6 +45,7 @@ for _p in [
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _set_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FIXOPS_AIRGAP_MODE", "enforced")
 
@@ -59,6 +57,7 @@ def _clear_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------------
 # AC-005-01 + REQ-005-01/02: boot path sets HF offline flags + kills telemetry
 # ---------------------------------------------------------------------------
+
 
 class TestBootEnforced:
     """create_app() under enforced mode — telemetry disabled, HF flags set."""
@@ -74,11 +73,13 @@ class TestBootEnforced:
         mock_tks = MagicMock()
         mock_tks.return_value.disable_all.return_value = MagicMock(all_disabled=True)
 
-        with patch.dict("sys.modules", {"core.airgap_deployment": MagicMock(
-            TelemetryKillSwitch=mock_tks
-        )}):
+        with patch.dict(
+            "sys.modules",
+            {"core.airgap_deployment": MagicMock(TelemetryKillSwitch=mock_tks)},
+        ):
             # Simulate the boot block from app.py directly (no full app import needed)
             import os as _os
+
             airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "").strip().lower()
             if airgap_mode == "enforced":
                 _os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -102,9 +103,13 @@ class TestBootEnforced:
 
         with patch.dict("sys.modules", {"core.airgap_deployment": mock_module}):
             import os as _os
+
             airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "").strip().lower()
             if airgap_mode == "enforced":
-                from core.airgap_deployment import TelemetryKillSwitch  # type: ignore[attr-defined]
+                from core.airgap_deployment import (
+                    TelemetryKillSwitch,  # type: ignore[attr-defined]
+                )
+
                 TelemetryKillSwitch().disable_all()
 
         mock_tks_class.assert_called_once()
@@ -121,9 +126,13 @@ class TestBootEnforced:
 
         with patch.dict("sys.modules", {"core.airgap_deployment": mock_module}):
             import os as _os
+
             airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "").strip().lower()
             if airgap_mode == "enforced":
-                from core.airgap_deployment import TelemetryKillSwitch  # type: ignore[attr-defined]
+                from core.airgap_deployment import (
+                    TelemetryKillSwitch,  # type: ignore[attr-defined]
+                )
+
                 TelemetryKillSwitch().disable_all()
 
         # Must NOT have been called in default/unset mode
@@ -133,6 +142,7 @@ class TestBootEnforced:
 # ---------------------------------------------------------------------------
 # AC-005-02: init_sentry no-op under enforced even when SENTRY_DSN is set
 # ---------------------------------------------------------------------------
+
 
 class TestSentryEnforced:
     """init_sentry() must be a guaranteed no-op under enforced mode."""
@@ -144,7 +154,9 @@ class TestSentryEnforced:
 
         # Reload observability fresh so the env var is read by our patched module
         import importlib
+
         import core.observability as obs_mod
+
         importlib.reload(obs_mod)
 
         mock_sentry_init = MagicMock()
@@ -162,7 +174,9 @@ class TestSentryEnforced:
         _set_enforced(monkeypatch)
 
         import importlib
+
         import core.observability as obs_mod
+
         importlib.reload(obs_mod)
 
         mock_sentry_init = MagicMock()
@@ -181,7 +195,9 @@ class TestSentryEnforced:
         monkeypatch.setenv("DATADOG_STATSD_HOST", "statsd.internal")
 
         import importlib
+
         import core.observability as obs_mod
+
         importlib.reload(obs_mod)
 
         mock_dd = MagicMock()
@@ -197,34 +213,39 @@ class TestSentryEnforced:
         monkeypatch.setenv("SENTRY_DSN", "https://fake@sentry.io/123")
 
         import importlib
+
         import core.observability as obs_mod
+
         importlib.reload(obs_mod)
 
         mock_sentry_sdk = MagicMock()
         mock_sentry_sdk.init = MagicMock()
         # Fake FastAPI integrations so they can be imported
-        mock_fastapi_integration = MagicMock()
-        mock_starlette_integration = MagicMock()
         mock_sentry_sdk.integrations = MagicMock()
 
-        with patch.dict("sys.modules", {
-            "sentry_sdk": mock_sentry_sdk,
-            "sentry_sdk.integrations": MagicMock(),
-            "sentry_sdk.integrations.fastapi": MagicMock(FastApiIntegration=MagicMock()),
-            "sentry_sdk.integrations.starlette": MagicMock(StarletteIntegration=MagicMock()),
-        }):
-            result = obs_mod.init_sentry()
+        with patch.dict(
+            "sys.modules",
+            {
+                "sentry_sdk": mock_sentry_sdk,
+                "sentry_sdk.integrations": MagicMock(),
+                "sentry_sdk.integrations.fastapi": MagicMock(
+                    FastApiIntegration=MagicMock()
+                ),
+                "sentry_sdk.integrations.starlette": MagicMock(
+                    StarletteIntegration=MagicMock()
+                ),
+            },
+        ):
+            obs_mod.init_sentry()
 
-        # Should attempt init (True) or gracefully handle missing real package
-        # The key invariant: it must NOT skip due to enforced mode
-        # (result may be False if sentry_sdk mock doesn't fully cooperate, but
-        #  the critical thing is sentry_sdk.init was called)
+        # Confirm a real init attempt in the non-isolated mode.
         mock_sentry_sdk.init.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
 # AC-005-03: cloud provider NOT constructed under enforced mode
 # ---------------------------------------------------------------------------
+
 
 class TestLLMCouncilEnforced:
     """Under enforced mode, cloud providers must be refused / swapped out."""
@@ -234,7 +255,9 @@ class TestLLMCouncilEnforced:
         _set_enforced(monkeypatch)
 
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
 
         mode = ac.get_air_gap_mode()
@@ -245,7 +268,9 @@ class TestLLMCouncilEnforced:
         _clear_enforced(monkeypatch)
 
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
 
         # Override engine load so we don't hit disk state
@@ -259,7 +284,9 @@ class TestLLMCouncilEnforced:
         monkeypatch.setenv("OPENROUTER_API_KEY", "sk-fake-key")
 
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
 
         # Build a minimal provider manager with a fake external provider
@@ -279,13 +306,16 @@ class TestLLMCouncilEnforced:
         detected_backend.backend = "ollama"
         mock_router.detect_available_backend.return_value = detected_backend
 
-        with patch.dict("sys.modules", {
-            "core.llm_providers": MagicMock(
-                AirGapLLMProvider=mock_airgap_provider,
-                LLMProviderManager=MagicMock(return_value=mock_manager),
-                AnthropicMessagesProvider=MagicMock(),
-            )
-        }):
+        with patch.dict(
+            "sys.modules",
+            {
+                "core.llm_providers": MagicMock(
+                    AirGapLLMProvider=mock_airgap_provider,
+                    LLMProviderManager=MagicMock(return_value=mock_manager),
+                    AnthropicMessagesProvider=MagicMock(),
+                )
+            },
+        ):
             with patch.object(ac, "LocalLLMRouter", return_value=mock_router):
                 # Simulate _enforce_air_gap_providers logic directly
                 mode = ac.get_air_gap_mode()
@@ -296,7 +326,9 @@ class TestLLMCouncilEnforced:
         _set_enforced(monkeypatch)
 
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
 
         # Mode must be ENFORCED
@@ -317,6 +349,7 @@ class TestLLMCouncilEnforced:
 # ---------------------------------------------------------------------------
 # REQ-005-04: feed importers return offline status without network call
 # ---------------------------------------------------------------------------
+
 
 class TestFeedsAirgapGuard:
     """feed network calls must be skipped under enforced mode."""
@@ -344,8 +377,8 @@ class TestFeedsAirgapGuard:
         """REQ-005-04: refresh_kev returns offline status, no requests.get call."""
         _set_enforced(monkeypatch)
 
-        from feeds_service import FeedsService
         import feeds_service as fs_mod
+        from feeds_service import FeedsService
 
         mock_get = MagicMock()
         with patch.object(fs_mod, "requests", MagicMock(get=mock_get)):
@@ -361,8 +394,8 @@ class TestFeedsAirgapGuard:
         """REQ-005-04: refresh_nvd returns offline status, no requests.get call."""
         _set_enforced(monkeypatch)
 
-        from feeds_service import FeedsService
         import feeds_service as fs_mod
+        from feeds_service import FeedsService
 
         mock_get = MagicMock()
         with patch.object(fs_mod, "requests", MagicMock(get=mock_get)):
@@ -381,7 +414,9 @@ class TestFeedsAirgapGuard:
 
         # Reimport to get fresh state
         import importlib
+
         import feeds_service as fs_mod
+
         importlib.reload(fs_mod)
 
         assert fs_mod._feeds_airgap_offline() is False
@@ -392,7 +427,9 @@ class TestFeedsAirgapGuard:
         monkeypatch.setenv("FIXOPS_FEEDS_OFFLINE", "1")
 
         import importlib
+
         import feeds_service as fs_mod
+
         importlib.reload(fs_mod)
 
         assert fs_mod._feeds_airgap_offline() is True
@@ -402,6 +439,7 @@ class TestFeedsAirgapGuard:
 # REQ-005-05: airgap status endpoint returns required SPEC-005 fields
 # ---------------------------------------------------------------------------
 
+
 class TestAirgapStatusEndpoint:
     """GET /api/v1/airgap/status returns SPEC-005 required fields."""
 
@@ -409,8 +447,6 @@ class TestAirgapStatusEndpoint:
         """REQ-005-05: status response includes airgap_mode, egress_blocked, etc."""
         _set_enforced(monkeypatch)
 
-        # Import the helper function directly (no full app needed)
-        import importlib
         # The real file is suite-core/api/airgap_router.py
         # We need to ensure it's importable
         suite_core_api = str(REPO_ROOT / "suite-core" / "api")
@@ -423,26 +459,37 @@ class TestAirgapStatusEndpoint:
         detected = MagicMock()
         detected.available = True
         detected.backend = "ollama"
-        mock_airgap_config.LocalLLMRouter.return_value.detect_available_backend.return_value = detected
+        mock_airgap_config.LocalLLMRouter.return_value.detect_available_backend.return_value = (
+            detected
+        )
 
         mock_airgap_deployment = MagicMock()
         mock_tks_instance = MagicMock()
         mock_tks_instance.verify.return_value = MagicMock(all_disabled=True)
         mock_airgap_deployment.TelemetryKillSwitch.return_value = mock_tks_instance
 
-        with patch.dict("sys.modules", {
-            "core.airgap_config": mock_airgap_config,
-            "core.airgap_deployment": mock_airgap_deployment,
-            "apps.api.dependencies": MagicMock(get_org_id=mock_get_org_id),
-        }):
+        with patch.dict(
+            "sys.modules",
+            {
+                "core.airgap_config": mock_airgap_config,
+                "core.airgap_deployment": mock_airgap_deployment,
+                "apps.api.dependencies": MagicMock(get_org_id=mock_get_org_id),
+            },
+        ):
             # Import and test _build_enforced_status_fields
             # We test the logic inline to avoid FastAPI app spin-up
             import os as _os
-            airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "disabled").strip().lower()
+
+            airgap_mode = (
+                _os.environ.get("FIXOPS_AIRGAP_MODE", "disabled").strip().lower()
+            )
             enforced = airgap_mode == "enforced"
 
             # Simulate _build_enforced_status_fields
-            from core.airgap_deployment import TelemetryKillSwitch  # type: ignore[attr-defined]
+            from core.airgap_deployment import (
+                TelemetryKillSwitch,  # type: ignore[attr-defined]
+            )
+
             tel_status = TelemetryKillSwitch().verify()
 
             fields = {
@@ -462,6 +509,7 @@ class TestAirgapStatusEndpoint:
         _clear_enforced(monkeypatch)
 
         import os as _os
+
         airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "disabled").strip().lower()
         enforced = airgap_mode == "enforced"
 
@@ -471,6 +519,7 @@ class TestAirgapStatusEndpoint:
 # ---------------------------------------------------------------------------
 # AC-005-01: create_app() boots successfully in BOTH modes
 # ---------------------------------------------------------------------------
+
 
 class TestCreateAppBoot:
     """create_app() must succeed in both default and enforced mode."""
@@ -482,6 +531,7 @@ class TestCreateAppBoot:
         # Minimal smoke: just import create_app without exception
         try:
             from apps.api.app import create_app
+
             app = create_app()
             assert app is not None
         except Exception as exc:
@@ -496,6 +546,7 @@ class TestCreateAppBoot:
             if "apps.api.app" in sys.modules:
                 del sys.modules["apps.api.app"]
             from apps.api.app import create_app
+
             app = create_app()
             assert app is not None
         except Exception as exc:
@@ -506,6 +557,7 @@ class TestCreateAppBoot:
 # SPEC-005 Red-Team closure tests (holes 1–6)
 # ---------------------------------------------------------------------------
 
+
 class TestIsAirgapEnforcedHelper:
     """Hole 1: single authoritative is_airgap_enforced() helper."""
 
@@ -513,7 +565,9 @@ class TestIsAirgapEnforcedHelper:
         """is_airgap_enforced() returns True when FIXOPS_AIRGAP_MODE=enforced."""
         _set_enforced(monkeypatch)
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
         assert ac.is_airgap_enforced() is True
 
@@ -521,7 +575,9 @@ class TestIsAirgapEnforcedHelper:
         """is_airgap_enforced() returns False when env var is unset."""
         _clear_enforced(monkeypatch)
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
         # Patch engine so no disk state leaks
         with patch.object(ac, "get_airgap_engine", side_effect=Exception("no engine")):
@@ -532,13 +588,18 @@ class TestIsAirgapEnforcedHelper:
         """is_airgap_enforced() falls back to fips_encryption.AirGapMode.is_enabled()."""
         _clear_enforced(monkeypatch)
         import importlib
+
         import core.airgap_config as ac
+
         importlib.reload(ac)
 
         mock_fips_mode = MagicMock()
         mock_fips_mode.is_enabled.return_value = True
         with patch.object(ac, "get_airgap_engine", side_effect=Exception("no engine")):
-            with patch.dict("sys.modules", {"core.fips_encryption": MagicMock(AirGapMode=mock_fips_mode)}):
+            with patch.dict(
+                "sys.modules",
+                {"core.fips_encryption": MagicMock(AirGapMode=mock_fips_mode)},
+            ):
                 result = ac.is_airgap_enforced()
         assert result is True
 
@@ -555,24 +616,23 @@ class TestWebhookDispatchBlocked:
             del sys.modules["apps.api.outbound_webhooks_router"]
 
         import asyncio
+
         import apps.api.outbound_webhooks_router as wh_mod
 
-        # Patch httpx.AsyncClient so any accidental POST would be caught
-        mock_client = MagicMock()
-        mock_post = MagicMock()
-        mock_client.__aenter__ = MagicMock(return_value=mock_client)
-        mock_client.__aexit__ = MagicMock(return_value=False)
-        mock_client.post = mock_post
-
-        with patch("apps.api.outbound_webhooks_router.httpx") as mock_httpx:
-            mock_httpx.AsyncClient.return_value.__aenter__ = MagicMock(return_value=mock_client)
-            mock_httpx.AsyncClient.return_value.__aexit__ = MagicMock(return_value=False)
-            result = asyncio.get_event_loop().run_until_complete(
-                wh_mod.dispatch_outbound("finding.created.critical", {"data": "x"}, "org-1")
+        # Refuse even client construction or a subscription query in offline
+        # mode. Explicit loop ownership also works after another test closes it.
+        with patch.object(wh_mod, "httpx") as mock_httpx, patch.object(
+            wh_mod, "_get_db"
+        ) as db:
+            result = asyncio.run(
+                wh_mod.dispatch_outbound(
+                    "finding.created.critical", {"data": "x"}, "org-1"
+                )
             )
 
         assert result == [], f"Expected [] under enforced mode, got {result}"
-        mock_client.post.assert_not_called()
+        mock_httpx.AsyncClient.assert_not_called()
+        db.assert_not_called()
 
     def test_dispatch_outbound_not_blocked_in_default_mode(self, monkeypatch):
         """AC-005-05: dispatch_outbound proceeds normally (returns list) in default mode."""
@@ -593,9 +653,11 @@ class TestWebhookDispatchBlocked:
                 conn.__exit__ = MagicMock(return_value=False)
                 mock_db.return_value = conn
                 import asyncio
-                result = asyncio.get_event_loop().run_until_complete(
+
+                result = asyncio.run(
                     wh_mod.dispatch_outbound("finding.created.critical", {}, "org-1")
                 )
+                mock_db.assert_called_once_with()
         # Returns [] because no subscriptions, not because of airgap block
         assert isinstance(result, list)
 
@@ -614,7 +676,9 @@ class TestSlackTransportBlocked:
 
         mock_httpx_post = MagicMock()
         with patch.dict("sys.modules", {"httpx": MagicMock(post=mock_httpx_post)}):
-            result = sn_mod._default_transport("https://hooks.slack.com/test", {"text": "hi"})
+            result = sn_mod._default_transport(
+                "https://hooks.slack.com/test", {"text": "hi"}
+            )
 
         assert result is False, "Expected False (blocked) under enforced mode"
         mock_httpx_post.assert_not_called()
@@ -634,7 +698,9 @@ class TestSlackTransportBlocked:
 
         with patch.object(sn_mod, "_is_airgap_enforced", return_value=False):
             with patch.dict("sys.modules", {"httpx": MagicMock(post=mock_httpx_post)}):
-                result = sn_mod._default_transport("https://hooks.slack.com/test", {"text": "hi"})
+                result = sn_mod._default_transport(
+                    "https://hooks.slack.com/test", {"text": "hi"}
+                )
 
         assert result is True
         mock_httpx_post.assert_called_once()
@@ -647,7 +713,9 @@ class TestFeedImporterBlocked:
         """feeds_egress_allowed() returns False when FIXOPS_AIRGAP_MODE=enforced."""
         _set_enforced(monkeypatch)
         import importlib
+
         import feeds as feeds_pkg
+
         importlib.reload(feeds_pkg)
         assert feeds_pkg.feeds_egress_allowed() is False
 
@@ -656,7 +724,9 @@ class TestFeedImporterBlocked:
         _clear_enforced(monkeypatch)
         monkeypatch.delenv("FIXOPS_FEEDS_OFFLINE", raising=False)
         import importlib
+
         import feeds as feeds_pkg
+
         importlib.reload(feeds_pkg)
         assert feeds_pkg.feeds_egress_allowed() is True
 
@@ -664,7 +734,9 @@ class TestFeedImporterBlocked:
         """assert_feeds_egress_allowed raises RuntimeError with 'offline' in enforced mode."""
         _set_enforced(monkeypatch)
         import importlib
+
         import feeds as feeds_pkg
+
         importlib.reload(feeds_pkg)
         with pytest.raises(RuntimeError, match="offline"):
             feeds_pkg.assert_feeds_egress_allowed("nvd_cve")
@@ -696,6 +768,7 @@ class TestEgressProbeHonest:
         # Patch all probe methods to simulate total network isolation
         with patch.object(verifier, "verify") as mock_verify:
             from core.airgap_deployment import NetworkCheckResult
+
             mock_verify.return_value = NetworkCheckResult(
                 is_isolated=True,
                 tcp_blocked=True,
@@ -715,7 +788,7 @@ class TestEgressProbeHonest:
         """SPEC-005 §5: egress_blocked=True only when enforced mode + probe found nothing."""
         _set_enforced(monkeypatch)
 
-        from core.airgap_deployment import NetworkIsolationVerifier, NetworkCheckResult
+        from core.airgap_deployment import NetworkCheckResult, NetworkIsolationVerifier
 
         verifier = NetworkIsolationVerifier()
         with patch.object(verifier, "verify") as mock_verify:
@@ -734,14 +807,19 @@ class TestEgressProbeHonest:
     def test_egress_sample_probe_field_present(self, monkeypatch):
         """SPEC-005 §5: NetworkCheckResult has egress_sample_probe field."""
         from core.airgap_deployment import NetworkCheckResult
-        result = NetworkCheckResult(is_isolated=True, egress_sample_probe=False, egress_blocked=False)
+
+        result = NetworkCheckResult(
+            is_isolated=True, egress_sample_probe=False, egress_blocked=False
+        )
         assert hasattr(result, "egress_sample_probe")
         assert result.egress_sample_probe is False
 
     def test_probe_urls_include_broader_set(self, monkeypatch):
         """SPEC-005 §5: verifier probes more than just openai+pypi."""
         import inspect
+
         from core.airgap_deployment import NetworkIsolationVerifier
+
         src = inspect.getsource(NetworkIsolationVerifier.verify)
         for expected in ["cisa.gov", "api.first.org", "huggingface.co", "github.com"]:
             assert expected in src, (
@@ -760,16 +838,23 @@ class TestOtelSkippedWhenEnforced:
 
         mock_instrumentor = MagicMock()
 
-        with patch.dict("sys.modules", {
-            "opentelemetry.instrumentation.fastapi": MagicMock(FastAPIInstrumentor=mock_instrumentor),
-        }):
-            import importlib
+        with patch.dict(
+            "sys.modules",
+            {
+                "opentelemetry.instrumentation.fastapi": MagicMock(
+                    FastAPIInstrumentor=mock_instrumentor
+                ),
+            },
+        ):
             import os as _os
+
             airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "").strip().lower()
             otlp_endpoint = _os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
             skip_otel = airgap_mode == "enforced" and bool(otlp_endpoint)
 
-        assert skip_otel is True, "OTEL should be skipped when enforced + OTLP endpoint set"
+        assert (
+            skip_otel is True
+        ), "OTEL should be skipped when enforced + OTLP endpoint set"
 
     def test_otel_not_skipped_when_enforced_but_no_otlp_endpoint(self, monkeypatch):
         """SPEC-005 §6: FastAPIInstrumentor IS used when enforced but no OTLP endpoint (no exfil risk)."""
@@ -777,6 +862,7 @@ class TestOtelSkippedWhenEnforced:
         monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
 
         import os as _os
+
         airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "").strip().lower()
         otlp_endpoint = _os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
         skip_otel = airgap_mode == "enforced" and bool(otlp_endpoint)
@@ -792,6 +878,7 @@ class TestOtelSkippedWhenEnforced:
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4317")
 
         import os as _os
+
         airgap_mode = _os.environ.get("FIXOPS_AIRGAP_MODE", "").strip().lower()
         otlp_endpoint = _os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
         skip_otel = airgap_mode == "enforced" and bool(otlp_endpoint)

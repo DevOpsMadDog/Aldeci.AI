@@ -52,6 +52,7 @@ import { KpiCard } from "@/components/shared/kpi-card";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { useFindings } from "@/hooks/use-api";
 import { cn, severityColor, statusColor } from "@/lib/utils";
+import { API_BASE_URL } from "@/lib/api-config";
 
 type SortDirection = "asc" | "desc" | null;
 type SortField = string | null;
@@ -565,7 +566,7 @@ export default function FindingExplorer() {
                 form.append('file', file);
                 form.append('scanner_type', 'auto');
                 try {
-                  const resp = await fetch((import.meta.env.VITE_API_URL || '') + '/api/v1/scanner-ingest/upload', {
+                  const resp = await fetch(API_BASE_URL + '/api/v1/scanner-ingest/upload', {
                     method: 'POST',
                     headers: { 'X-API-Key': import.meta.env.VITE_API_KEY || '' },
                     body: form,

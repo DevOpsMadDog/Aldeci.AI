@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 # Severity helpers (module-level so tests can import without the class)
 # ---------------------------------------------------------------------------
 
+
 def _wazuh_level_to_severity(level: Any) -> str:
     """Map a Wazuh rule.level (0-15) to ALDECI severity buckets."""
     try:
@@ -57,6 +58,7 @@ def _thehive_severity_to_str(severity: Any) -> str:
 # ---------------------------------------------------------------------------
 # Scheduler
 # ---------------------------------------------------------------------------
+
 
 class ConnectorIngestionScheduler:
     """Periodically pull findings from every configured connector and feed
@@ -95,12 +97,14 @@ class ConnectorIngestionScheduler:
                 self._thread.start()
                 logger.info(
                     "ConnectorIngestionScheduler started org=%s interval=%ss",
-                    self.org_id, self.interval_s,
+                    self.org_id,
+                    self.interval_s,
                 )
             except RuntimeError:
                 # Thread already started; recreate so a future start works
                 logger.warning(
-                    "Scheduler thread for org=%s already started", self.org_id,
+                    "Scheduler thread for org=%s already started",
+                    self.org_id,
                 )
 
     def stop(self) -> None:
@@ -118,6 +122,7 @@ class ConnectorIngestionScheduler:
         if self._pipeline is None:
             try:
                 from core.brain_pipeline import BrainPipeline
+
                 self._pipeline = BrainPipeline()
             except Exception as exc:  # noqa: BLE001 - defensive
                 logger.warning("BrainPipeline import failed: %s", exc)
@@ -158,7 +163,9 @@ class ConnectorIngestionScheduler:
                 name = getattr(collector, "__name__", str(collector))
                 logger.warning("%s failed: %s", name, exc)
         logger.info(
-            "collect_all_findings org=%s total=%d", self.org_id, len(findings),
+            "collect_all_findings org=%s total=%d",
+            self.org_id,
+            len(findings),
         )
         return findings
 
@@ -173,6 +180,7 @@ class ConnectorIngestionScheduler:
         """
         try:
             from core.asset_inventory import AssetInventory
+
             inv = AssetInventory()
             return inv.list_assets(self.org_id, asset_type=asset_type) or []
         except Exception as exc:  # noqa: BLE001
@@ -186,6 +194,7 @@ class ConnectorIngestionScheduler:
     def _collect_trivy(self) -> List[Dict[str, Any]]:
         try:
             from core.trivy_integration import TrivyScanner
+
             scanner = TrivyScanner()
             if not scanner.is_trivy_available():
                 return []
@@ -211,6 +220,7 @@ class ConnectorIngestionScheduler:
     def _collect_semgrep(self) -> List[Dict[str, Any]]:
         try:
             from core.semgrep_integration import SemgrepScanner
+
             scanner = SemgrepScanner()
             is_available = getattr(scanner, "is_semgrep_available", None)
             if callable(is_available) and not is_available():
@@ -219,9 +229,7 @@ class ConnectorIngestionScheduler:
             for asset in self._list_assets(asset_type="repository"):
                 meta = getattr(asset, "metadata", {}) or {}
                 path = (
-                    meta.get("local_path")
-                    or meta.get("path")
-                    or meta.get("clone_path")
+                    meta.get("local_path") or meta.get("path") or meta.get("clone_path")
                 )
                 if not path or not os.path.isdir(path):
                     continue
@@ -238,6 +246,7 @@ class ConnectorIngestionScheduler:
     def _collect_snyk(self) -> List[Dict[str, Any]]:
         try:
             from core.snyk_integration import SnykClient
+
             client = SnykClient()
             if not client.is_configured():
                 return []
@@ -249,6 +258,7 @@ class ConnectorIngestionScheduler:
     def _collect_github_security(self) -> List[Dict[str, Any]]:
         try:
             from core.github_security import GitHubSecurityClient
+
             client = GitHubSecurityClient()
             if not client.is_configured():
                 return []
@@ -261,6 +271,7 @@ class ConnectorIngestionScheduler:
     def _collect_aws_hub(self) -> List[Dict[str, Any]]:
         try:
             from core.aws_security_hub import AWSSecurityHubClient
+
             client = AWSSecurityHubClient()
             if not client.is_configured():
                 return []
@@ -273,6 +284,7 @@ class ConnectorIngestionScheduler:
     def _collect_azure_defender(self) -> List[Dict[str, Any]]:
         try:
             from core.azure_defender import AzureDefenderClient
+
             client = AzureDefenderClient()
             if not client.is_configured():
                 return []
@@ -285,6 +297,7 @@ class ConnectorIngestionScheduler:
     def _collect_gcp_scc(self) -> List[Dict[str, Any]]:
         try:
             from core.gcp_scc import GCPSecurityClient
+
             client = GCPSecurityClient()
             if not client.is_configured():
                 return []
@@ -297,6 +310,7 @@ class ConnectorIngestionScheduler:
     def _collect_wazuh(self) -> List[Dict[str, Any]]:
         try:
             from core.enterprise_sim_services import WazuhSIEMConnector
+
             conn = WazuhSIEMConnector()
             outcome = conn.get_alerts(limit=500)
             if not getattr(outcome, "success", False):
@@ -306,16 +320,20 @@ class ConnectorIngestionScheduler:
             for alert in alerts:
                 rule = alert.get("rule", {}) if isinstance(alert, dict) else {}
                 level = rule.get("level") if isinstance(rule, dict) else None
-                findings.append({
-                    "id": str(alert.get("id") or alert.get("_id") or ""),
-                    "source": "wazuh",
-                    "title": (rule.get("description") if isinstance(rule, dict)
-                              else None) or "Wazuh alert",
-                    "severity": _wazuh_level_to_severity(level),
-                    "asset_type": "host",
-                    "raw": alert,
-                    "org_id": self.org_id,
-                })
+                findings.append(
+                    {
+                        "id": str(alert.get("id") or alert.get("_id") or ""),
+                        "source": "wazuh",
+                        "title": (
+                            rule.get("description") if isinstance(rule, dict) else None
+                        )
+                        or "Wazuh alert",
+                        "severity": _wazuh_level_to_severity(level),
+                        "asset_type": "host",
+                        "raw": alert,
+                        "org_id": self.org_id,
+                    }
+                )
             return findings
         except Exception as exc:  # noqa: BLE001
             logger.debug("wazuh collector skipped: %s", exc)
@@ -324,6 +342,7 @@ class ConnectorIngestionScheduler:
     def _collect_thehive(self) -> List[Dict[str, Any]]:
         try:
             from core.enterprise_sim_services import TheHiveConnector
+
             conn = TheHiveConnector()
             outcome = conn.list_cases(limit=100)
             if not getattr(outcome, "success", False):
@@ -333,43 +352,68 @@ class ConnectorIngestionScheduler:
             for case in cases:
                 if not isinstance(case, dict):
                     continue
-                findings.append({
-                    "id": str(case.get("_id") or case.get("id") or ""),
-                    "source": "thehive",
-                    "title": case.get("title") or "TheHive case",
-                    "description": case.get("description", ""),
-                    "severity": _thehive_severity_to_str(case.get("severity")),
-                    "asset_type": "incident",
-                    "raw": case,
-                    "org_id": self.org_id,
-                })
+                findings.append(
+                    {
+                        "id": str(case.get("_id") or case.get("id") or ""),
+                        "source": "thehive",
+                        "title": case.get("title") or "TheHive case",
+                        "description": case.get("description", ""),
+                        "severity": _thehive_severity_to_str(case.get("severity")),
+                        "asset_type": "incident",
+                        "raw": case,
+                        "org_id": self.org_id,
+                    }
+                )
             return findings
         except Exception as exc:  # noqa: BLE001
             logger.debug("thehive collector skipped: %s", exc)
             return []
 
     def _collect_feed_fusion(self) -> List[Dict[str, Any]]:
+        """Fused CVE intel -> findings. OFF by default; opt in explicitly.
+
+        ``fused_vulns`` is written by BrainPipeline._apply_fusion FROM the org's
+        own ingested findings. Feeding it back into the pipeline as new findings
+        is a loop: every scanner CVE re-appeared as a second, asset-less finding
+        (``asset_id=unknown_asset``). Measured on four real repos: 200 of 1,319
+        "findings" were these echoes, 195 of them duplicates of a real one —
+        an 18% inflation of the open queue.
+
+        Fusion is enrichment (fusion_score, consensus_severity, KEV/EPSS), and
+        the pipeline already writes it onto the real finding. Set
+        FIXOPS_INGEST_FEED_FUSION=1 only if fused_vulns is populated from an
+        independent source; even then, rows that touch no asset are skipped
+        because a CVE that affects nothing you own is intel, not a finding.
+        """
+        import os
+
+        if os.environ.get("FIXOPS_INGEST_FEED_FUSION", "").strip() != "1":
+            return []
         try:
             from core.vuln_intel_fusion_engine import VulnIntelFusionEngine
+
             engine = VulnIntelFusionEngine()
             queue = engine.get_priority_queue(self.org_id, limit=200) or []
             findings: List[Dict[str, Any]] = []
             for vuln in queue:
-                sev = (vuln.get("consensus_severity") or
-                       vuln.get("severity") or "medium")
+                if not int(vuln.get("affected_assets") or 0):
+                    continue
+                sev = vuln.get("consensus_severity") or vuln.get("severity") or "medium"
                 if str(sev).lower() not in ("critical", "high"):
                     continue
-                findings.append({
-                    "id": vuln.get("cve_id") or vuln.get("id") or "",
-                    "source": "feed_fusion",
-                    "title": vuln.get("title")
-                             or vuln.get("cve_id")
-                             or "Fused vulnerability",
-                    "severity": str(sev).lower(),
-                    "asset_type": "cve",
-                    "raw": vuln,
-                    "org_id": self.org_id,
-                })
+                findings.append(
+                    {
+                        "id": vuln.get("cve_id") or vuln.get("id") or "",
+                        "source": "feed_fusion",
+                        "title": vuln.get("title")
+                        or vuln.get("cve_id")
+                        or "Fused vulnerability",
+                        "severity": str(sev).lower(),
+                        "asset_type": "cve",
+                        "raw": vuln,
+                        "org_id": self.org_id,
+                    }
+                )
             return findings
         except Exception as exc:  # noqa: BLE001
             logger.debug("feed_fusion collector skipped: %s", exc)
@@ -383,7 +427,8 @@ class ConnectorIngestionScheduler:
         """Daemon loop body. Sleeps between ticks; exits cleanly on stop()."""
         logger.info(
             "ingestion loop running org=%s interval=%ss",
-            self.org_id, self.interval_s,
+            self.org_id,
+            self.interval_s,
         )
         while not self._stop.is_set():
             try:
@@ -405,7 +450,8 @@ class ConnectorIngestionScheduler:
         if pipeline is None:
             logger.warning(
                 "pipeline unavailable; dropping %d findings org=%s",
-                len(findings), self.org_id,
+                len(findings),
+                self.org_id,
             )
             return
         # Chunk by batch_size to avoid overloading the pipeline
@@ -417,12 +463,14 @@ class ConnectorIngestionScheduler:
         for i in range(0, len(findings), self.batch_size):
             batch = findings[i : i + self.batch_size]
             try:
-                pipeline.run(PipelineInput(
-                    org_id=self.org_id,
-                    findings=batch,
-                    source="connector_scheduler",
-                    metadata={"scheduler": True, "batch_index": i},
-                ))
+                pipeline.run(
+                    PipelineInput(
+                        org_id=self.org_id,
+                        findings=batch,
+                        source="connector_scheduler",
+                        metadata={"scheduler": True, "batch_index": i},
+                    )
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.exception("pipeline.run failed batch=%d: %s", i, exc)
 
@@ -455,14 +503,17 @@ def start_schedulers_from_env() -> List[ConnectorIngestionScheduler]:
     except ValueError:
         batch = 500
     org_ids = [
-        o.strip() for o in os.getenv("ALDECI_SCHEDULER_ORG_IDS", "default").split(",")
+        o.strip()
+        for o in os.getenv("ALDECI_SCHEDULER_ORG_IDS", "default").split(",")
         if o.strip()
     ] or ["default"]
     started: List[ConnectorIngestionScheduler] = []
     for org_id in org_ids:
         try:
             sched = ConnectorIngestionScheduler(
-                org_id=org_id, interval_s=interval, batch_size=batch,
+                org_id=org_id,
+                interval_s=interval,
+                batch_size=batch,
             )
             sched.start()
             started.append(sched)

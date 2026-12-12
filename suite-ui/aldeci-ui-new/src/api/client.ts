@@ -4,6 +4,7 @@
  */
 
 import type { ApiError } from "./types";
+import { API_BASE_URL } from "@/lib/api-config";
 
 export class ApiClient {
   private baseUrl: string;
@@ -27,10 +28,7 @@ export class ApiClient {
   }
 
   private getDefaultBaseUrl(): string {
-    if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
-      return import.meta.env.VITE_API_URL || window.location.origin;
-    }
-    return import.meta.env.VITE_API_URL || "http://localhost:8000";
+    return API_BASE_URL;
   }
 
   private getStoredAuthToken(): string {

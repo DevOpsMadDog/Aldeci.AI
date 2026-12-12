@@ -16,13 +16,12 @@ connection so they exercise real production code without re-running checkov.
 from __future__ import annotations
 
 import shutil
+import subprocess as _sp
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-
-import subprocess as _sp
 
 
 def _checkov_functional() -> bool:
@@ -48,15 +47,15 @@ _REQUIRES_CHECKOV = pytest.mark.skipif(
 )
 
 
-from core.compliance_scanner_engine import (
-    ComplianceScannerEngine,
+from core.compliance_scanner_engine import (  # noqa: E402
     ComplianceScanError,
+    ComplianceScannerEngine,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -92,15 +91,21 @@ def _seed_scan_result(
                      total_checks, passed, failed, warnings, score, status)
                 VALUES (?,?,?,?,?,?,?,?,?,?,'completed')
                 """,
-                (result_id, org_id, profile_id, scan_started, scan_completed,
-                 total, n_pass, n_fail, n_warn, score),
+                (
+                    result_id,
+                    org_id,
+                    profile_id,
+                    scan_started,
+                    scan_completed,
+                    total,
+                    n_pass,
+                    n_fail,
+                    n_warn,
+                    score,
+                ),
             )
 
-            statuses = (
-                ["pass"] * n_pass
-                + ["fail"] * n_fail
-                + ["warning"] * n_warn
-            )
+            statuses = ["pass"] * n_pass + ["fail"] * n_fail + ["warning"] * n_warn
             for i, status in enumerate(statuses):
                 conn.execute(
                     """
@@ -111,9 +116,14 @@ def _seed_scan_result(
                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
-                        str(uuid.uuid4()), org_id, result_id,
-                        framework, f"CTRL-{i+1:03d}", f"Control {i+1}",
-                        "Access Control", status,
+                        str(uuid.uuid4()),
+                        org_id,
+                        result_id,
+                        framework,
+                        f"CTRL-{i+1:03d}",
+                        f"Control {i+1}",
+                        "Access Control",
+                        status,
                         "high" if i % 2 == 0 else "medium",
                         f"Evidence for control {i+1}",
                         f"Remediate control {i+1}" if status == "fail" else "",
@@ -146,6 +156,7 @@ def _seed_scan_result(
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def engine(tmp_path):
     db = str(tmp_path / "test_compliance.db")
@@ -164,16 +175,21 @@ def org_b():
 
 @pytest.fixture
 def profile_soc2(engine, org_a):
-    return engine.create_profile(org_a, {"name": "SOC2 Profile", "frameworks": ["SOC2"]})
+    return engine.create_profile(
+        org_a, {"name": "SOC2 Profile", "frameworks": ["SOC2"]}
+    )
 
 
 @pytest.fixture
 def profile_multi(engine, org_a):
-    return engine.create_profile(org_a, {
-        "name": "Multi-Framework",
-        "frameworks": ["SOC2", "ISO27001", "NIST_CSF"],
-        "scan_frequency_hours": 12,
-    })
+    return engine.create_profile(
+        org_a,
+        {
+            "name": "Multi-Framework",
+            "frameworks": ["SOC2", "ISO27001", "NIST_CSF"],
+            "scan_frequency_hours": 12,
+        },
+    )
 
 
 @pytest.fixture
@@ -185,6 +201,7 @@ def scan_result(engine, org_a, profile_soc2):
 # ------------------------------------------------------------------
 # Profile CRUD
 # ------------------------------------------------------------------
+
 
 class TestCreateProfile:
     def test_creates_profile_with_required_fields(self, engine, org_a):
@@ -199,7 +216,9 @@ class TestCreateProfile:
         assert "SOC2" in p["frameworks"]
 
     def test_filters_invalid_frameworks(self, engine, org_a):
-        p = engine.create_profile(org_a, {"name": "Mixed", "frameworks": ["SOC2", "INVALID_FW"]})
+        p = engine.create_profile(
+            org_a, {"name": "Mixed", "frameworks": ["SOC2", "INVALID_FW"]}
+        )
         assert "SOC2" in p["frameworks"]
         assert "INVALID_FW" not in p["frameworks"]
 
@@ -212,7 +231,9 @@ class TestCreateProfile:
         assert p["created_at"] is not None
 
     def test_next_scan_set_based_on_frequency(self, engine, org_a):
-        p = engine.create_profile(org_a, {"name": "P", "frameworks": ["HIPAA"], "scan_frequency_hours": 48})
+        p = engine.create_profile(
+            org_a, {"name": "P", "frameworks": ["HIPAA"], "scan_frequency_hours": 48}
+        )
         assert p["next_scan"] is not None
         assert p["scan_frequency_hours"] == 48
 
@@ -227,7 +248,9 @@ class TestListProfiles:
         profiles = engine.list_profiles(org_a)
         assert len(profiles) >= 2
 
-    def test_returns_most_recent_first(self, engine, org_a, profile_soc2, profile_multi):
+    def test_returns_most_recent_first(
+        self, engine, org_a, profile_soc2, profile_multi
+    ):
         profiles = engine.list_profiles(org_a)
         assert profiles[0]["profile_id"] == profile_multi["profile_id"]
 
@@ -258,9 +281,28 @@ class TestGetProfile:
 _FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "checkov_target"
 
 
+@pytest.fixture(autouse=True)
+def _allow_fixture_root(monkeypatch):
+    """The scanner only reads paths inside FIXOPS_SCANNER_ALLOWED_ROOTS."""
+    import os
+    import tempfile
+
+    # Setting the variable makes it authoritative, so keep the temp dir
+    # (tmp_path) allowed alongside the repo fixtures.
+    roots = [
+        os.environ.get("FIXOPS_SCANNER_ALLOWED_ROOTS", ""),
+        str(Path(__file__).resolve().parent / "fixtures"),
+        tempfile.gettempdir(),
+    ]
+    monkeypatch.setenv(
+        "FIXOPS_SCANNER_ALLOWED_ROOTS", os.pathsep.join(r for r in roots if r)
+    )
+
+
 # ------------------------------------------------------------------
 # Scan Execution — real checkov integration
 # ------------------------------------------------------------------
+
 
 class TestStartScan:
     """Integration tests against a real checkov binary and a real IaC fixture.
@@ -321,9 +363,9 @@ class TestStartScan:
             org_a, profile_soc2["profile_id"], target_path=str(_FIXTURE_DIR)
         )
         checks = engine.list_checks(org_a, result["result_id"])
-        assert len(checks) == result["total_checks"], (
-            f"Expected {result['total_checks']} check rows, got {len(checks)}"
-        )
+        assert (
+            len(checks) == result["total_checks"]
+        ), f"Expected {result['total_checks']} check rows, got {len(checks)}"
 
     @_REQUIRES_CHECKOV
     def test_real_scan_checks_have_real_check_ids(self, engine, org_a, profile_soc2):
@@ -333,9 +375,9 @@ class TestStartScan:
         )
         checks = engine.list_checks(org_a, result["result_id"])
         for chk in checks:
-            assert chk["control_id"].startswith("CKV"), (
-                f"Expected CKV check_id, got {chk['control_id']!r}"
-            )
+            assert chk["control_id"].startswith(
+                "CKV"
+            ), f"Expected CKV check_id, got {chk['control_id']!r}"
 
     @_REQUIRES_CHECKOV
     def test_real_scan_checks_have_control_family(self, engine, org_a, profile_soc2):
@@ -347,9 +389,11 @@ class TestStartScan:
         for chk in checks:
             assert chk["framework"], f"check {chk['control_id']} has empty framework"
             # Must be one of the real families the engine derives — not a SOC2/PCI label
-            assert "/" in chk["framework"] or chk["framework"] in ("terraform", "kubernetes", "dockerfile"), (
-                f"Unexpected control family: {chk['framework']!r}"
-            )
+            assert "/" in chk["framework"] or chk["framework"] in (
+                "terraform",
+                "kubernetes",
+                "dockerfile",
+            ), f"Unexpected control family: {chk['framework']!r}"
 
     @_REQUIRES_CHECKOV
     def test_real_scan_pass_fail_checks_present(self, engine, org_a, profile_soc2):
@@ -381,14 +425,17 @@ class TestStartScan:
         """ComplianceScanError raised when checkov is not on PATH."""
         monkeypatch.setattr(shutil, "which", lambda _: None)
         with pytest.raises(ComplianceScanError, match="checkov not installed"):
-            engine.start_scan(org_a, profile_soc2["profile_id"], target_path=str(_FIXTURE_DIR))
+            engine.start_scan(
+                org_a, profile_soc2["profile_id"], target_path=str(_FIXTURE_DIR)
+            )
 
     def test_raises_when_target_missing(self, engine, org_a, profile_soc2):
         """ComplianceScanError raised when target_path does not exist."""
         with pytest.raises(ComplianceScanError, match="target path not found"):
             engine.start_scan(
-                org_a, profile_soc2["profile_id"],
-                target_path="/tmp/fixops-nonexistent/that/does/not/exist"
+                org_a,
+                profile_soc2["profile_id"],
+                target_path="/tmp/fixops-nonexistent/that/does/not/exist",
             )
 
     def test_raises_when_target_path_not_provided(self, engine, org_a, profile_soc2):
@@ -401,12 +448,15 @@ class TestStartScan:
         empty_dir = tmp_path / "empty"
         empty_dir.mkdir()
         with pytest.raises(ComplianceScanError, match="no scannable files"):
-            engine.start_scan(org_a, profile_soc2["profile_id"], target_path=str(empty_dir))
+            engine.start_scan(
+                org_a, profile_soc2["profile_id"], target_path=str(empty_dir)
+            )
 
 
 # ------------------------------------------------------------------
 # Scan Results — seeded via _seed_scan_result()
 # ------------------------------------------------------------------
+
 
 class TestScanResults:
     def test_get_result_by_id(self, engine, org_a, scan_result):
@@ -427,7 +477,9 @@ class TestScanResults:
         assert r1["result_id"] in ids
         assert r2["result_id"] in ids
 
-    def test_list_results_filter_by_profile(self, engine, org_a, profile_soc2, profile_multi):
+    def test_list_results_filter_by_profile(
+        self, engine, org_a, profile_soc2, profile_multi
+    ):
         _seed_scan_result(engine, org_a, profile_soc2["profile_id"])
         _seed_scan_result(engine, org_a, profile_multi["profile_id"])
         results = engine.list_scan_results(org_a, profile_id=profile_soc2["profile_id"])
@@ -444,6 +496,7 @@ class TestScanResults:
 # ------------------------------------------------------------------
 # Compliance Checks — seeded via scan_result fixture
 # ------------------------------------------------------------------
+
 
 class TestListChecks:
     def test_returns_checks_for_result(self, engine, org_a, scan_result):
@@ -488,17 +541,22 @@ class TestListChecks:
 # Remediation Tasks — seeded via scan_result fixture
 # ------------------------------------------------------------------
 
+
 class TestRemediationTasks:
     def test_create_task(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
         check_id = checks[0]["check_id"]
-        task = engine.create_remediation_task(org_a, check_id, {
-            "title": "Fix access controls",
-            "description": "Review and tighten IAM policies",
-            "priority": "high",
-            "assigned_to": "security-team",
-            "due_date": "2026-05-01",
-        })
+        task = engine.create_remediation_task(
+            org_a,
+            check_id,
+            {
+                "title": "Fix access controls",
+                "description": "Review and tighten IAM policies",
+                "priority": "high",
+                "assigned_to": "security-team",
+                "due_date": "2026-05-01",
+            },
+        )
         assert task["task_id"]
         assert task["org_id"] == org_a
         assert task["check_id"] == check_id
@@ -507,61 +565,87 @@ class TestRemediationTasks:
 
     def test_create_task_defaults_priority_medium(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {
-            "title": "Review config",
-        })
+        task = engine.create_remediation_task(
+            org_a,
+            checks[0]["check_id"],
+            {
+                "title": "Review config",
+            },
+        )
         assert task["priority"] == "medium"
 
     def test_list_tasks_for_org(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "Task 1"})
-        engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "Task 2"})
+        engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "Task 1"}
+        )
+        engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "Task 2"}
+        )
         tasks = engine.list_remediation_tasks(org_a)
         assert len(tasks) >= 2
 
     def test_list_tasks_filter_by_status(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "Open task"})
+        engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "Open task"}
+        )
         tasks = engine.list_remediation_tasks(org_a, status="open")
         for t in tasks:
             assert t["status"] == "open"
 
     def test_list_tasks_filter_by_priority(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        engine.create_remediation_task(org_a, checks[0]["check_id"], {
-            "title": "Critical task", "priority": "critical"
-        })
+        engine.create_remediation_task(
+            org_a,
+            checks[0]["check_id"],
+            {"title": "Critical task", "priority": "critical"},
+        )
         tasks = engine.list_remediation_tasks(org_a, priority="critical")
         for t in tasks:
             assert t["priority"] == "critical"
 
     def test_update_task_status_to_resolved(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "T"})
-        updated = engine.update_task_status(org_a, task["task_id"], "resolved", resolved_by="admin")
+        task = engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "T"}
+        )
+        updated = engine.update_task_status(
+            org_a, task["task_id"], "resolved", resolved_by="admin"
+        )
         assert updated is True
 
     def test_update_task_status_in_progress(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "T"})
+        task = engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "T"}
+        )
         updated = engine.update_task_status(org_a, task["task_id"], "in_progress")
         assert updated is True
 
     def test_update_task_invalid_status(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "T"})
+        task = engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "T"}
+        )
         updated = engine.update_task_status(org_a, task["task_id"], "INVALID")
         assert updated is False
 
-    def test_update_task_wrong_org_returns_false(self, engine, org_a, org_b, scan_result):
+    def test_update_task_wrong_org_returns_false(
+        self, engine, org_a, org_b, scan_result
+    ):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "T"})
+        task = engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "T"}
+        )
         updated = engine.update_task_status(org_b, task["task_id"], "resolved")
         assert updated is False
 
     def test_resolved_task_has_resolved_at(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "T"})
+        task = engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "T"}
+        )
         engine.update_task_status(org_a, task["task_id"], "resolved")
         tasks = engine.list_remediation_tasks(org_a)
         resolved = [t for t in tasks if t["task_id"] == task["task_id"]][0]
@@ -571,6 +655,7 @@ class TestRemediationTasks:
 # ------------------------------------------------------------------
 # Stats
 # ------------------------------------------------------------------
+
 
 class TestComplianceStats:
     def test_stats_zero_for_fresh_org(self, engine):
@@ -620,9 +705,9 @@ class TestComplianceStats:
 
     def test_stats_critical_tasks_counted(self, engine, org_a, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        engine.create_remediation_task(org_a, checks[0]["check_id"], {
-            "title": "Critical", "priority": "critical"
-        })
+        engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "Critical", "priority": "critical"}
+        )
         stats = engine.get_compliance_stats(org_a)
         assert stats["critical_tasks"] >= 1
 
@@ -630,6 +715,7 @@ class TestComplianceStats:
 # ------------------------------------------------------------------
 # Org Isolation
 # ------------------------------------------------------------------
+
 
 class TestOrgIsolation:
     def test_profiles_isolated_by_org(self, engine, org_a, org_b, profile_soc2):
@@ -644,7 +730,9 @@ class TestOrgIsolation:
 
     def test_tasks_isolated_by_org(self, engine, org_a, org_b, scan_result):
         checks = engine.list_checks(org_a, scan_result["result_id"])
-        task = engine.create_remediation_task(org_a, checks[0]["check_id"], {"title": "T"})
+        task = engine.create_remediation_task(
+            org_a, checks[0]["check_id"], {"title": "T"}
+        )
         tasks_b = engine.list_remediation_tasks(org_b)
         ids_b = [t["task_id"] for t in tasks_b]
         assert task["task_id"] not in ids_b

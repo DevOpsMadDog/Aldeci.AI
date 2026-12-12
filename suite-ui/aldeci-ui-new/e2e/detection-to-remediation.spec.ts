@@ -15,6 +15,7 @@
  * Zero mocks — this is how a customer would experience the product.
  */
 import { test, expect, type Page } from "@playwright/test";
+import { signInLegacy } from "./helpers/sign-in-legacy";
 
 const API_BASE = process.env.VITE_API_URL || "http://localhost:8000";
 const API_TOKEN =
@@ -74,17 +75,21 @@ test.describe("Stage 1: Authentication", () => {
 });
 
 test.describe("Stage 2: Mission Control", () => {
-  test.beforeEach(async ({ page }) => { await injectAuth(page); });
-
   test("Command Dashboard loads with KPI cards", async ({ page }) => {
-    await page.goto("/#/mission-control", { waitUntil: "domcontentloaded" });
+    await signInLegacy(page);
+    await page.goto("/mission-control", { waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL("/executive");
     const main = page.locator("main");
     await expect(main).toBeVisible({ timeout: 20_000 });
-    const kpiCards = page.locator('[class*="card"]');
+    await expect(main.getByRole("heading", { level: 1, name: "CISO Dashboard" })).toBeVisible();
+    const kpiCards = main.locator('[class*="card"]');
     await expect(kpiCards.first()).toBeVisible({ timeout: 15_000 });
+    await expect(main.getByText("Total Findings", { exact: true })).toBeVisible();
+    await expect(main.getByText("Open Findings", { exact: true })).toBeVisible();
   });
 
   test("Risk Overview page loads", async ({ page }) => {
+    await injectAuth(page);
     await page.goto("/#/mission-control/risk", { waitUntil: "domcontentloaded" });
     await expect(page.locator("main")).toBeVisible({ timeout: 20_000 });
   });
@@ -134,4 +139,3 @@ test.describe("Stage 4: Validate", () => {
     expect(bodyText).not.toContain("Access Denied");
   });
 });
-

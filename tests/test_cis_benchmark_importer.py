@@ -11,7 +11,6 @@ Covers:
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from textwrap import dedent
@@ -29,16 +28,16 @@ for _sub in ("suite-feeds", "suite-core", "suite-api"):
 
 from feeds.cis_benchmark.importer import (  # noqa: E402
     CisBenchmarkImporter,
-    parse_xccdf,
     _reset_conn,
+    parse_xccdf,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixture: 10-control XCCDF doc with NIST + ISO references, two profiles
 # ---------------------------------------------------------------------------
 
-_FIXTURE_XML = dedent("""\
+_FIXTURE_XML = dedent(
+    """\
 <?xml version="1.0" encoding="UTF-8"?>
 <Benchmark id="xccdf_org.cisecurity.benchmarks_benchmark_CIS_AWS_v1.5.0"
            xmlns="http://checklists.nist.gov/xccdf/1.2">
@@ -74,7 +73,8 @@ _FIXTURE_XML = dedent("""\
     <Rule id="rule_1_1" severity="high">
       <title>Maintain current contact details</title>
       <description>Ensure contact email is monitored.</description>
-      <reference href="https://csrc.nist.gov/projects/risk-management/sp800-53-controls">NIST 800-53: AC-2, AC-3</reference>
+      <reference
+        href="https://csrc.nist.gov/projects/risk-management/sp800-53-controls">NIST 800-53: AC-2, AC-3</reference>
       <reference href="https://www.iso.org/standard/27001">ISO 27001: A.9.2.1</reference>
       <check>
         <check-content>aws iam get-account-summary</check-content>
@@ -175,7 +175,8 @@ _FIXTURE_XML = dedent("""\
     </Rule>
   </Group>
 </Benchmark>
-""")
+"""
+)
 
 
 @pytest.fixture
@@ -201,6 +202,7 @@ def importer(db_path, fixture_path):
 # Test 1: Parse a 10-control fixture XCCDF doc
 # ---------------------------------------------------------------------------
 
+
 def test_parse_ten_controls():
     parsed = parse_xccdf(_FIXTURE_XML.encode("utf-8"))
     assert len(parsed["benchmarks"]) == 1
@@ -211,20 +213,28 @@ def test_parse_ten_controls():
     assert len(parsed["controls"]) == 10
 
     rule_ids = {c["control_id"] for c in parsed["controls"]}
-    expected = {f"rule_{m}_{n}" for m, n in [
-        (1, 1), (1, 2), (1, 3),
-        (2, 1),
-        (3, 1),
-        (4, 1),
-        (5, 1), (5, 2),
-        (6, 1), (6, 2),
-    ]}
+    expected = {
+        f"rule_{m}_{n}"
+        for m, n in [
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+            (5, 2),
+            (6, 1),
+            (6, 2),
+        ]
+    }
     assert rule_ids == expected
 
 
 # ---------------------------------------------------------------------------
 # Test 2: NIST/ISO mapping extraction
 # ---------------------------------------------------------------------------
+
 
 def test_nist_iso_mappings_extracted():
     parsed = parse_xccdf(_FIXTURE_XML.encode("utf-8"))
@@ -248,6 +258,7 @@ def test_nist_iso_mappings_extracted():
 # Test 3: Severity bucketing
 # ---------------------------------------------------------------------------
 
+
 def test_severity_bucketing(importer):
     result = importer.run(idempotent=True)
     by_sev = result["by_severity"]
@@ -268,6 +279,7 @@ def test_severity_bucketing(importer):
 # Test 4: List endpoint returns controls after import
 # ---------------------------------------------------------------------------
 
+
 def test_list_after_import(importer):
     importer.run(idempotent=True)
 
@@ -277,9 +289,18 @@ def test_list_after_import(importer):
 
     sample = page["entries"][0]
     for key in (
-        "benchmark_id", "benchmark_version", "control_id", "control_title",
-        "audit", "remediation", "severity", "profiles",
-        "nist_references", "iso_references", "all_references", "imported_at",
+        "benchmark_id",
+        "benchmark_version",
+        "control_id",
+        "control_title",
+        "audit",
+        "remediation",
+        "severity",
+        "profiles",
+        "nist_references",
+        "iso_references",
+        "all_references",
+        "imported_at",
     ):
         assert key in sample, f"Missing field: {key}"
 
@@ -293,13 +314,21 @@ def test_list_after_import(importer):
 # Test 5: Filter by profile=L1 and severity=high
 # ---------------------------------------------------------------------------
 
+
 def test_filter_l1_and_high(importer):
     importer.run(idempotent=True)
 
     # L1 profile selects 6 rules: 1_1, 1_2, 1_3, 2_1, 3_1, 4_1
     l1 = importer.list_controls(profile="L1", page_size=100)
     l1_ids = {e["control_id"] for e in l1["entries"]}
-    assert l1_ids == {"rule_1_1", "rule_1_2", "rule_1_3", "rule_2_1", "rule_3_1", "rule_4_1"}
+    assert l1_ids == {
+        "rule_1_1",
+        "rule_1_2",
+        "rule_1_3",
+        "rule_2_1",
+        "rule_3_1",
+        "rule_4_1",
+    }
 
     # severity=high alone — 4 controls
     highs = importer.list_controls(severity="high", page_size=100)
@@ -318,14 +347,13 @@ def test_filter_l1_and_high(importer):
 # Bonus: 501 stub is gone — POST /import-cis returns real result with file_path
 # ---------------------------------------------------------------------------
 
+
 def test_import_cis_endpoint_no_longer_501(monkeypatch, fixture_path, tmp_path):
     """The POST /api/v1/posture-benchmarking/import-cis endpoint must not 501."""
-    os.environ["FIXOPS_MODE"] = "demo"
     monkeypatch.setenv("FIXOPS_MODE", "demo")
     db_path = str(tmp_path / "endpoint_cis.db")
 
     from apps.api import security_posture_benchmarking_router as router_mod
-    from apps.api.auth_deps import api_key_auth
     from feeds.cis_benchmark.importer import CisBenchmarkImporter
 
     def _factory(file_path=None, url=None):
@@ -342,7 +370,13 @@ def test_import_cis_endpoint_no_longer_501(monkeypatch, fixture_path, tmp_path):
 
     app = FastAPI()
     app.include_router(router_mod.router)
-    app.dependency_overrides[api_key_auth] = lambda: None
+    # Override the router's own auth dependency objects (auth_deps may have
+    # been reloaded by other modules, so a fresh import would not match).
+    deps = list(router_mod.router.dependencies)
+    for route in router_mod.router.routes:
+        deps.extend(getattr(route, "dependencies", []))
+    for dep in deps:
+        app.dependency_overrides[dep.dependency] = lambda: None
     client = TestClient(app)
 
     resp = client.post(
@@ -361,6 +395,7 @@ def test_import_cis_endpoint_no_longer_501(monkeypatch, fixture_path, tmp_path):
 # ---------------------------------------------------------------------------
 # Test 6: Idempotent re-import (no duplicates)
 # ---------------------------------------------------------------------------
+
 
 def test_idempotent_reimport(importer):
     first = importer.run(idempotent=True)

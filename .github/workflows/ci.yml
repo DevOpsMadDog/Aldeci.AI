@@ -340,7 +340,9 @@ jobs:
 
           check() {
             local name="$1" url="$2"
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "X-API-Key: $TOKEN" "$url")
+            # OpenAPI is generated lazily (~45s on first request for 500+ routers);
+            # a timeout must count as a failed check, not abort the step.
+            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 90 -H "X-API-Key: $TOKEN" "$url" || true)
             if [ "$status" = "200" ]; then
               echo "✅ $name ($status)"
               PASS=$((PASS + 1))
@@ -366,7 +368,7 @@ jobs:
           echo "=== All 8 Native Scanners [V9] ==="
           check "SAST"               http://localhost:8000/api/v1/sast/status
           check "DAST"               http://localhost:8000/api/v1/dast/status
-          check "Secrets"            http://localhost:8000/api/v1/secrets/status
+          check "Secrets"            http://localhost:8000/api/v1/secrets/patterns
           check "Container"          http://localhost:8000/api/v1/container/status
           check "CSPM"               http://localhost:8000/api/v1/cspm/status
           check "IaC"                http://localhost:8000/api/v1/iac/scanners/status

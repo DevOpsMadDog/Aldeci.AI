@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -30,11 +31,15 @@ class SecretsDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Serialize schema checks and upgrades across concurrent app starts."""
+        with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
+            # executescript can implicitly commit a prior transaction, so
+            # acquire the writer lock as part of the script itself.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS secret_findings (
                     id TEXT PRIMARY KEY,
                     secret_type TEXT NOT NULL,
@@ -48,7 +53,8 @@ class SecretsDB:
                     entropy_score REAL,
                     metadata TEXT,
                     detected_at TEXT NOT NULL,
-                    resolved_at TEXT
+                    resolved_at TEXT,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS secret_scan_configs (
@@ -66,20 +72,18 @@ class SecretsDB:
                 CREATE INDEX IF NOT EXISTS idx_secret_repo ON secret_findings(repository);
             """
             )
-            conn.commit()
-            # Graceful migration: add org_id column if not present (older deployments)
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(secret_findings)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(secret_findings)")
+            }
             if "org_id" not in cols:
                 conn.execute(
                     "ALTER TABLE secret_findings ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
                 )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_secret_org ON secret_findings(org_id)"
-                )
-                conn.commit()
-                _log.warning("secrets_db: migrated secret_findings to add org_id column")
-        finally:
-            conn.close()
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_secret_org ON secret_findings(org_id)"
+            )
+        if "org_id" not in cols:
+            _log.warning("secrets_db: migrated secret_findings to add org_id column")
 
     def create_finding(self, finding: SecretFinding) -> SecretFinding:
         """Create new secret finding."""

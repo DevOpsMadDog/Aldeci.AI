@@ -21,6 +21,8 @@ import { useEffect, useState } from "react";
 
 import { apiGet, type Result } from "../api";
 import { Metric, Mono, Panel } from "../primitives";
+import { endpoint as openPortfolio } from "../portfolio";
+import { cloudSourceStatus } from "../source-status";
 
 interface Capability {
   id: string;
@@ -34,23 +36,19 @@ interface Capability {
 
 const CAPABILITIES: Capability[] = [
   {
-    id: "sca",
-    label: "Dependencies (SCA)",
-    what: "Vulnerable open-source packages in what you ship",
-    // Deliberately the same store Triage reads. /security-findings/summary is
-    // a valid endpoint with the right shape, but it is a DIFFERENT store and
-    // reports 0 for a tenant whose findings live here — so this screen would
-    // have said "Ready" while Triage listed open findings two clicks away.
-    // Two panels disagreeing about the same tenant is worse than either number.
-    endpoint: "/api/v1/findings",
-    read: (d) => (typeof d.total === "number" ? { value: d.total, unit: "findings" } : null),
+    id: "portfolio",
+    label: "Findings inventory",
+    what: "Open records across all tenant assets and sources",
+    endpoint: openPortfolio + "?limit=0",
+    read: (d) => (typeof d.total === "number" ? { value: d.total, unit: "open findings" } : null),
   },
   {
     id: "sast",
     label: "Static analysis (SAST)",
     what: "Vulnerabilities in your own source code",
     endpoint: "/api/v1/sast/summary",
-    read: (d) => (typeof d.total_findings === "number" ? { value: d.total_findings, unit: "findings" } : null),
+    read: (d) =>
+      typeof d.total_findings === "number" ? { value: d.total_findings, unit: "findings" } : null,
   },
   {
     id: "secrets",
@@ -64,18 +62,19 @@ const CAPABILITIES: Capability[] = [
     label: "Infrastructure as code",
     what: "Misconfiguration in Terraform, CloudFormation and friends",
     endpoint: "/api/v1/iac/summary",
-    read: (d) => (typeof d.total_findings === "number" ? { value: d.total_findings, unit: "findings" } : null),
+    read: (d) =>
+      typeof d.total_findings === "number" ? { value: d.total_findings, unit: "findings" } : null,
   },
   {
     id: "cspm",
     label: "Cloud posture (CSPM)",
-    what: "Drift and misconfiguration in the accounts you run",
-    endpoint: "/api/v1/cspm/posture",
+    what: "Cloud posture data received for this tenant",
+    endpoint: "/api/v1/cspm/baseline-diff",
   },
   {
     id: "dast",
     label: "Running app (DAST)",
-    what: "What an attacker sees against the deployed thing",
+    what: "Results reported for deployed applications",
     endpoint: "/api/v1/dast/stats",
     read: (d) => (typeof d.findings === "number" ? { value: d.findings, unit: "findings" } : null),
   },
@@ -84,7 +83,8 @@ const CAPABILITIES: Capability[] = [
     label: "SBOM",
     what: "The component inventory an auditor will ask you for",
     endpoint: "/api/v1/sbom/stats",
-    read: (d) => (typeof d.total_components === "number" ? { value: d.total_components, unit: "components" } : null),
+    read: (d) =>
+      typeof d.total_components === "number" ? { value: d.total_components, unit: "components" } : null,
   },
   {
     id: "reachability",
@@ -100,7 +100,9 @@ const CAPABILITIES: Capability[] = [
     endpoint: "/api/v1/autofix/stats",
     read: (d) => {
       const s = (d.stats ?? d) as Record<string, unknown>;
-      return typeof s.total_prs_created === "number" ? { value: s.total_prs_created, unit: "PRs raised" } : null;
+      return typeof s.total_prs_created === "number"
+        ? { value: s.total_prs_created, unit: "PRs raised" }
+        : null;
     },
   },
   {
@@ -134,9 +136,9 @@ function classify(result: Result<Record<string, unknown>>, cap?: Capability): St
   if (result.state === "loading") return "checking";
   if (result.state === "unconfigured") return "unconfigured";
   if (result.state === "error") return "unreachable";
-  if (result.state === "empty") return "ready";
-
   const d = result.data;
+  if (cap?.id === "cspm") return cloudSourceStatus(d);
+  if (result.state === "empty") return "ready";
   if (!d) return "ready";
   if (typeof d.status === "string" && /^(no_scan|not_configured|no_data)$/.test(d.status)) {
     return d.status === "not_configured" ? "unconfigured" : "ready";
@@ -172,7 +174,7 @@ export function CoverageScreen() {
     classify(results[c.id] ?? { state: "loading", data: null, error: null, source: c.endpoint }, c),
   );
   const settled = statuses.filter((s) => s !== "checking").length;
-  const answering = statuses.filter((s) => s === "active" || s === "ready").length;
+  const active = statuses.filter((s) => s === "active").length;
   const broken = statuses.filter((s) => s === "unreachable").length;
 
   return (
@@ -180,37 +182,48 @@ export function CoverageScreen() {
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <Panel title="Capabilities">
           <Metric
-            value={settled ? `${answering}/${CAPABILITIES.length}` : "—"}
-            label="answering right now"
+            value={settled === CAPABILITIES.length ? `${active}/${CAPABILITIES.length}` : "…"}
+            label="reporting data"
             tone={broken ? "urgent" : "good"}
-            note="checked live, not listed from config"
+            note={broken ? `${broken} unavailable` : "Across the entire tenant"}
           />
         </Panel>
         <Panel title="Awaiting a source">
           <Metric
-            value={statuses.filter((s) => s === "unconfigured").length}
+            value={
+              settled === CAPABILITIES.length ? statuses.filter((s) => s === "unconfigured").length : "…"
+            }
             label="need connecting"
             tone="muted"
-            note="an onboarding step, not a fault"
+            note="No data source reported"
           />
         </Panel>
         <Panel title="How to read this">
           <p className="text-[12px] leading-relaxed text-slate-500">
-            <span className="text-emerald-300">Active</span> holds your data.{" "}
-            <span className="text-sky-300">Ready</span> is wired and waiting for a first scan. Neither
-            is inferred — both come from a call made when this screen loaded.
+            <span className="text-emerald-300">Active</span> means data is available.{" "}
+            <span className="text-sky-300">Ready</span> means the service responded without records. Neither
+            confirms complete coverage.
           </p>
         </Panel>
       </div>
 
       <Panel
         title="Coverage"
-        subtitle="What this deployment can scan, and what it is doing about it today"
-        right={<Mono>{CAPABILITIES.length} probed</Mono>}
+        subtitle="All tenant assets, independent of the portfolio filter"
+        right={
+          <Mono>
+            {settled}/{CAPABILITIES.length} checked
+          </Mono>
+        }
       >
         <ul className="divide-y divide-white/5">
           {CAPABILITIES.map((cap) => {
-            const result = results[cap.id] ?? { state: "loading" as const, data: null, error: null, source: cap.endpoint };
+            const result = results[cap.id] ?? {
+              state: "loading" as const,
+              data: null,
+              error: null,
+              source: cap.endpoint,
+            };
             const status = classify(result, cap);
             const p = PRESENTATION[status];
             const headline = status === "active" && cap.read && result.data ? cap.read(result.data) : null;
@@ -229,11 +242,17 @@ export function CoverageScreen() {
                     )}
                   </div>
                   <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500">{cap.what}</p>
-                  {status === "unreachable" && result.error && (
-                    <p className="mt-1 text-[11px] text-amber-300/70">{result.error}</p>
+                  {status === "unreachable" && (
+                    <p className="mt-1 text-xs text-amber-300">
+                      {result.error || "The service did not return a usable status."}
+                    </p>
                   )}
-                  {status === "unconfigured" && result.error && (
-                    <p className="mt-1 text-[11px] text-slate-500">{result.error}</p>
+                  {status === "unconfigured" && (
+                    <p className="mt-1 text-xs text-slate-400">
+                      {cap.id === "cspm"
+                        ? "No cloud posture data received. Connect a cloud source or import a report."
+                        : result.error}
+                    </p>
                   )}
                 </div>
                 <Mono>{cap.endpoint}</Mono>

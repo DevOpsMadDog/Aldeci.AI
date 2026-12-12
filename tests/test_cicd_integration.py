@@ -12,12 +12,9 @@ Covers:
 
 from __future__ import annotations
 
-import json
 import os
-import tempfile
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
-from typing import List
 
 import pytest
 import yaml
@@ -31,7 +28,7 @@ os.environ["FIXOPS_JWT_SECRET"] = "test-secret-that-is-long-enough-32c"
 os.environ.setdefault("FIXOPS_DISABLE_TELEMETRY", "1")
 os.environ.setdefault("FIXOPS_DISABLE_RATE_LIMIT", "1")
 
-from core.cicd_integration import (
+from core.cicd_integration import (  # noqa: E402
     CICDPolicyEngine,
     PolicyAction,
     PolicyRule,
@@ -39,19 +36,27 @@ from core.cicd_integration import (
     ScanResult,
 )
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _make_findings(critical: int = 0, high: int = 0, medium: int = 0, low: int = 0) -> list:
+
+def _make_findings(
+    critical: int = 0, high: int = 0, medium: int = 0, low: int = 0
+) -> list:
     findings = []
     for _ in range(critical):
-        findings.append({"severity": "critical", "title": "Critical finding", "category": "vuln"})
+        findings.append(
+            {"severity": "critical", "title": "Critical finding", "category": "vuln"}
+        )
     for _ in range(high):
-        findings.append({"severity": "high", "title": "High finding", "category": "vuln"})
+        findings.append(
+            {"severity": "high", "title": "High finding", "category": "vuln"}
+        )
     for _ in range(medium):
-        findings.append({"severity": "medium", "title": "Medium finding", "category": "config"})
+        findings.append(
+            {"severity": "medium", "title": "Medium finding", "category": "config"}
+        )
     for _ in range(low):
         findings.append({"severity": "low", "title": "Low finding", "category": "info"})
     return findings
@@ -81,6 +86,7 @@ def default_policy_id(engine):
 # ===========================================================================
 # 1. Enum and Model tests
 # ===========================================================================
+
 
 class TestPolicyActionEnum:
     def test_values_exist(self):
@@ -160,6 +166,7 @@ class TestPRCommentModel:
 # 2. Policy CRUD
 # ===========================================================================
 
+
 class TestPolicyCRUD:
     def test_create_and_get(self, engine):
         rule = PolicyRule(name="gate")
@@ -200,6 +207,7 @@ class TestPolicyCRUD:
 # ===========================================================================
 # 3. Scan evaluation — PASS / WARN / BLOCK
 # ===========================================================================
+
 
 class TestEvaluateScan:
     def test_pass_clean(self, engine, default_policy_id):
@@ -255,7 +263,9 @@ class TestEvaluateScan:
             engine.evaluate_scan(findings=[], policy_id="bad-id")
 
     def test_disabled_rule_ignored(self, engine):
-        rule = PolicyRule(name="disabled-block", severity_threshold="low", enabled=False)
+        rule = PolicyRule(
+            name="disabled-block", severity_threshold="low", enabled=False
+        )
         pid = engine.create_policy([rule])
         result = engine.evaluate_scan(
             findings=_make_findings(critical=5),
@@ -274,12 +284,16 @@ class TestEvaluateScan:
             categories=["vuln"],
         )
         pid = engine.create_policy([rule])
-        findings = [{"severity": "critical", "category": "config", "title": "Config issue"}]
+        findings = [
+            {"severity": "critical", "category": "config", "title": "Config issue"}
+        ]
         result = engine.evaluate_scan(findings=findings, policy_id=pid, repo="org/repo")
         assert result.policy_action == PolicyAction.PASS
 
     def test_empty_findings_pass(self, engine, default_policy_id):
-        result = engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/repo")
+        result = engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/repo"
+        )
         assert result.policy_action == PolicyAction.PASS
         assert result.findings_count == 0
 
@@ -288,24 +302,37 @@ class TestEvaluateScan:
 # 4. Scan history
 # ===========================================================================
 
+
 class TestScanHistory:
     def test_history_stored(self, engine, default_policy_id):
         engine.evaluate_scan(
-            findings=_make_findings(low=1), policy_id=default_policy_id, repo="org/myrepo", branch="main"
+            findings=_make_findings(low=1),
+            policy_id=default_policy_id,
+            repo="org/myrepo",
+            branch="main",
         )
         history = engine.get_scan_history("org/myrepo")
         assert len(history) >= 1
         assert history[0].repo == "org/myrepo"
 
     def test_history_branch_filter(self, engine, default_policy_id):
-        engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/r", branch="main")
-        engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/r", branch="develop")
+        engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/r", branch="main"
+        )
+        engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/r", branch="develop"
+        )
         main_history = engine.get_scan_history("org/r", branch="main")
         assert all(r.branch == "main" for r in main_history)
 
     def test_history_limit(self, engine, default_policy_id):
         for _ in range(5):
-            engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/limited", branch="main")
+            engine.evaluate_scan(
+                findings=[],
+                policy_id=default_policy_id,
+                repo="org/limited",
+                branch="main",
+            )
         history = engine.get_scan_history("org/limited", limit=3)
         assert len(history) <= 3
 
@@ -314,8 +341,16 @@ class TestScanHistory:
         assert history == []
 
     def test_history_newest_first(self, engine, default_policy_id):
-        engine.evaluate_scan(findings=_make_findings(low=1), policy_id=default_policy_id, repo="org/ordered")
-        engine.evaluate_scan(findings=_make_findings(high=1), policy_id=default_policy_id, repo="org/ordered")
+        engine.evaluate_scan(
+            findings=_make_findings(low=1),
+            policy_id=default_policy_id,
+            repo="org/ordered",
+        )
+        engine.evaluate_scan(
+            findings=_make_findings(high=1),
+            policy_id=default_policy_id,
+            repo="org/ordered",
+        )
         history = engine.get_scan_history("org/ordered")
         # Newest should be first
         if len(history) >= 2:
@@ -326,16 +361,21 @@ class TestScanHistory:
 # 5. PR comment generation
 # ===========================================================================
 
+
 class TestPRCommentGeneration:
     def test_pass_comment_has_pass_text(self, engine, default_policy_id):
-        result = engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/repo")
+        result = engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/repo"
+        )
         comment = engine.generate_pr_comment(result)
         assert "passed" in comment.lower()
         assert "org/repo" in comment
 
     def test_block_comment_has_block_text(self, engine, default_policy_id):
         result = engine.evaluate_scan(
-            findings=_make_findings(critical=2), policy_id=default_policy_id, repo="org/repo"
+            findings=_make_findings(critical=2),
+            policy_id=default_policy_id,
+            repo="org/repo",
         )
         comment = engine.generate_pr_comment(result)
         assert "blocked" in comment.lower() or "failed" in comment.lower()
@@ -352,13 +392,17 @@ class TestPRCommentGeneration:
         assert "High" in comment
 
     def test_comment_contains_aldeci_branding(self, engine, default_policy_id):
-        result = engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/repo")
+        result = engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/repo"
+        )
         comment = engine.generate_pr_comment(result)
         assert "ALDECI" in comment
 
     def test_comment_shows_triggered_rules(self, engine, default_policy_id):
         result = engine.evaluate_scan(
-            findings=_make_findings(critical=1), policy_id=default_policy_id, repo="org/repo"
+            findings=_make_findings(critical=1),
+            policy_id=default_policy_id,
+            repo="org/repo",
         )
         comment = engine.generate_pr_comment(result)
         assert "default-gate" in comment
@@ -368,9 +412,12 @@ class TestPRCommentGeneration:
 # 6. Badge generation
 # ===========================================================================
 
+
 class TestBadgeGeneration:
     def test_pass_badge(self, engine, default_policy_id):
-        result = engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/repo")
+        result = engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/repo"
+        )
         badge = engine.generate_badge(result)
         assert badge["action"] == "pass"
         assert badge["label"] == "passing"
@@ -379,7 +426,9 @@ class TestBadgeGeneration:
 
     def test_block_badge(self, engine, default_policy_id):
         result = engine.evaluate_scan(
-            findings=_make_findings(critical=1), policy_id=default_policy_id, repo="org/repo"
+            findings=_make_findings(critical=1),
+            policy_id=default_policy_id,
+            repo="org/repo",
         )
         badge = engine.generate_badge(result)
         assert badge["action"] == "block"
@@ -388,20 +437,27 @@ class TestBadgeGeneration:
 
     def test_warn_badge(self, engine, default_policy_id):
         result = engine.evaluate_scan(
-            findings=_make_findings(high=4), policy_id=default_policy_id, repo="org/repo"
+            findings=_make_findings(high=4),
+            policy_id=default_policy_id,
+            repo="org/repo",
         )
         badge = engine.generate_badge(result)
         assert badge["action"] == "warn"
         assert badge["label"] == "warning"
 
     def test_badge_contains_repo(self, engine, default_policy_id):
-        result = engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="my-org/my-repo")
+        result = engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="my-org/my-repo"
+        )
         badge = engine.generate_badge(result)
         assert badge["repo"] == "my-org/my-repo"
 
     def test_badge_svg_is_valid_xml(self, engine, default_policy_id):
         import xml.etree.ElementTree as ET
-        result = engine.evaluate_scan(findings=[], policy_id=default_policy_id, repo="org/repo")
+
+        result = engine.evaluate_scan(
+            findings=[], policy_id=default_policy_id, repo="org/repo"
+        )
         badge = engine.generate_badge(result)
         # Should not raise
         ET.fromstring(badge["svg"])
@@ -466,35 +522,39 @@ class TestCITemplates:
 # 8. API router (via FastAPI TestClient)
 # ===========================================================================
 
+
 @pytest.fixture
-def test_client(tmp_path):
-    """Isolated FastAPI test client with temp DB."""
+def test_client(tmp_path, monkeypatch):
+    """Isolated FastAPI test client with temp DB.
+
+    Auth is overridden on the router's own dependency objects: other test
+    modules reload apps.api.auth_deps, so a header-based key could be
+    validated against a different token and fail with 403 depending on order.
+    Auth enforcement is covered by the dedicated auth test suites.
+    """
     import importlib
-    import sys
+
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    # Point the router at a temp DB
-    os.environ["ALDECI_CICD_DB"] = str(tmp_path / "api_test.db")
+    monkeypatch.setenv("ALDECI_CICD_DB", str(tmp_path / "api_test.db"))
 
-    # Reload auth_deps so it picks up the env vars set at the top of this file
-    if "apps.api.auth_deps" in sys.modules:
-        importlib.reload(sys.modules["apps.api.auth_deps"])
-
-    # Reset cicd_router singleton and reload so it uses fresh auth_deps
     import apps.api.cicd_router as cicd_router_module
+
     cicd_router_module._engine = None
     importlib.reload(cicd_router_module)
 
-    from apps.api.cicd_router import router as cicd_router
-
     app = FastAPI()
-    app.include_router(cicd_router)
+    app.include_router(cicd_router_module.router)
+    for dep in cicd_router_module.router.dependencies:
+        app.dependency_overrides[dep.dependency] = lambda: {
+            "sub": "test",
+            "org_id": "test-org",
+        }
 
-    with TestClient(app, headers={"X-API-Key": os.environ.get("FIXOPS_API_TOKEN", "test-token")}) as client:
+    with TestClient(app) as client:
         yield client
 
-    # Clean up singleton for next test
     cicd_router_module._engine = None
 
 
@@ -545,7 +605,12 @@ class TestCICDRouterAPI:
             "/api/v1/cicd/policies",
             json={
                 "rules": [
-                    {"name": "strict", "severity_threshold": "critical", "max_critical": 0, "max_high": 0}
+                    {
+                        "name": "strict",
+                        "severity_threshold": "critical",
+                        "max_critical": 0,
+                        "max_high": 0,
+                    }
                 ]
             },
         )

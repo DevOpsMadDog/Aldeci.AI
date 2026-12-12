@@ -1,0 +1,124 @@
+.al-lineage {
+  container: lineage / inline-size;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.al-lineage-stages {
+  --gap: clamp(32px, 5cqi, 64px);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gap);
+  margin: 0;
+}
+
+.al-lineage-source {
+  --stage: #93c5fd;
+}
+.al-lineage-asset {
+  --stage: #c4b5fd;
+}
+.al-lineage-owner {
+  --stage: var(--accent);
+}
+
+.al-lineage-stage {
+  position: relative;
+  min-width: 0;
+  padding: clamp(14px, 2cqi, 20px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b1520;
+}
+.al-lineage-stage[data-missing="true"] {
+  --stage: #f6bf78;
+  border-color: #654c31;
+  background: #211d18;
+}
+.al-lineage-stage dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--stage);
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 550;
+}
+.al-lineage-stage svg {
+  flex: none;
+}
+.al-lineage-stage dd {
+  margin: 10px 0 0;
+  color: var(--ink);
+  line-height: 1.5;
+}
+.al-lineage-stage bdi {
+  font: 500 14px/1.5 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+}
+.al-lineage-missing {
+  color: #f6bf78;
+}
+
+/* The connector ends in the receiving stage's colour. */
+.al-lineage-stage + .al-lineage-stage::before,
+.al-lineage-stage + .al-lineage-stage::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 7px);
+}
+.al-lineage-stage + .al-lineage-stage::before {
+  width: calc(var(--gap) - 6px);
+  height: 1px;
+  background: linear-gradient(to right, #42566c, var(--stage));
+}
+.al-lineage-stage + .al-lineage-stage::after {
+  width: 7px;
+  height: 7px;
+  border: solid var(--stage);
+  border-width: 1px 1px 0 0;
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.al-lineage figcaption,
+.al-lineage figcaption > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+}
+.al-lineage figcaption {
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.al-lineage time {
+  color: #c8d5e0;
+}
+
+@container lineage (max-width: 580px) {
+  .al-lineage-stages {
+    --gap: 26px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .al-lineage-stage + .al-lineage-stage::before,
+  .al-lineage-stage + .al-lineage-stage::after {
+    top: auto;
+    right: 50%;
+    bottom: calc(100% + 7px);
+  }
+  .al-lineage-stage + .al-lineage-stage::before {
+    width: 1px;
+    height: calc(var(--gap) - 6px);
+    background: linear-gradient(to bottom, #42566c, var(--stage));
+  }
+  .al-lineage-stage + .al-lineage-stage::after {
+    transform: translateX(50%) rotate(135deg);
+  }
+}

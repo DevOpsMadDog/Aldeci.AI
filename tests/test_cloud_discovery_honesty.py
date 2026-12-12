@@ -17,20 +17,40 @@ Verifies that:
 from __future__ import annotations
 
 import os
-import tempfile
-import unittest
+import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+@pytest.fixture
+def aws_no_credentials(monkeypatch):
+    """Exercise the no-credentials branch even when boto3 is not installed."""
+    session = MagicMock()
+    session.get_credentials.return_value = None
+    sdk = SimpleNamespace(Session=MagicMock(return_value=session))
+    monkeypatch.setitem(sys.modules, "boto3", sdk)
+    return session
+
+
+@pytest.fixture
+def azure_sdk(monkeypatch):
+    """Provide only the two SDK imports needed before subscription validation."""
+    identity = SimpleNamespace(DefaultAzureCredential=MagicMock())
+    compute = SimpleNamespace(ComputeManagementClient=MagicMock())
+    monkeypatch.setitem(sys.modules, "azure.identity", identity)
+    monkeypatch.setitem(sys.modules, "azure.mgmt.compute", compute)
+
+
 def _make_discovery(tmp_path: str):
     """Return a fresh CloudDiscovery instance backed by a temp DB."""
     from core.cloud_discovery import CloudDiscovery
+
     return CloudDiscovery(db_path=tmp_path)
 
 
@@ -56,24 +76,27 @@ def _assert_no_fabricated_assets(assets, fabricated_ids: set, provider: str):
     for asset in assets:
         dump = str(asset.model_dump())
         for fid in fabricated_ids:
-            assert fid not in dump, (
-                f"Fabricated {provider} identifier '{fid}' found in asset: {dump}"
-            )
+            assert (
+                fid not in dump
+            ), f"Fabricated {provider} identifier '{fid}' found in asset: {dump}"
 
 
 # ---------------------------------------------------------------------------
 # Exception contract
 # ---------------------------------------------------------------------------
 
+
 class TestCloudDiscoveryNotConfiguredError:
     def test_is_value_error_subclass(self):
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
+
         err = CloudDiscoveryNotConfiguredError("aws", "no creds")
         assert isinstance(err, ValueError)
         assert isinstance(err, CloudDiscoveryNotConfiguredError)
 
     def test_attributes(self):
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
+
         err = CloudDiscoveryNotConfiguredError("azure", "missing subscription")
         assert err.provider == "azure"
         assert err.reason == "missing subscription"
@@ -82,6 +105,7 @@ class TestCloudDiscoveryNotConfiguredError:
 
     def test_all_providers(self):
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
+
         for provider in ("aws", "azure", "gcp", "all"):
             err = CloudDiscoveryNotConfiguredError(provider, "test")
             assert err.provider == provider
@@ -90,6 +114,7 @@ class TestCloudDiscoveryNotConfiguredError:
 # ---------------------------------------------------------------------------
 # discover_aws — no fabrication when unconfigured
 # ---------------------------------------------------------------------------
+
 
 class TestDiscoverAwsHonesty:
     """When boto3 is absent OR credentials are absent, must raise — not mock."""
@@ -109,27 +134,26 @@ class TestDiscoverAwsHonesty:
         assert exc_info.value.provider == "aws"
         assert "boto3" in exc_info.value.reason.lower()
 
-    def test_raises_not_configured_when_no_credentials(self, tmp_path):
+    def test_raises_not_configured_when_no_credentials(
+        self, tmp_path, aws_no_credentials
+    ):
         """boto3 present but session returns no credentials → not configured."""
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        mock_session = MagicMock()
-        mock_session.get_credentials.return_value = None
-
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FIXOPS_CLOUD_DISCOVERY_TEST_MOCK", None)
             os.environ.pop("AWS_ACCESS_KEY_ID", None)
             os.environ.pop("AWS_SECRET_ACCESS_KEY", None)
-            with patch("boto3.Session", return_value=mock_session):
-                with pytest.raises(CloudDiscoveryNotConfiguredError) as exc_info:
-                    disc.discover_aws("test-org")
+            with pytest.raises(CloudDiscoveryNotConfiguredError) as exc_info:
+                disc.discover_aws("test-org")
 
+        aws_no_credentials.get_credentials.assert_called_once_with()
         assert exc_info.value.provider == "aws"
         assert "credential" in exc_info.value.reason.lower()
 
-    def test_no_fabricated_assets_returned(self, tmp_path):
+    def test_no_fabricated_assets_returned(self, tmp_path, aws_no_credentials):
         """discover_aws must never populate the DB with fabricated assets."""
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
@@ -137,11 +161,8 @@ class TestDiscoverAwsHonesty:
 
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FIXOPS_CLOUD_DISCOVERY_TEST_MOCK", None)
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                with pytest.raises(CloudDiscoveryNotConfiguredError):
-                    disc.discover_aws("test-org")
+            with pytest.raises(CloudDiscoveryNotConfiguredError):
+                disc.discover_aws("test-org")
 
         # DB must contain zero assets for this org.
         assets = disc.get_asset_inventory("test-org", provider="aws")
@@ -155,20 +176,22 @@ class TestDiscoverAwsHonesty:
 # discover_azure — no fabrication when unconfigured
 # ---------------------------------------------------------------------------
 
+
 class TestDiscoverAzureHonesty:
-    def test_raises_when_subscription_missing(self, tmp_path):
+    def test_raises_when_subscription_missing(self, tmp_path, azure_sdk):
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("AZURE_SUBSCRIPTION_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("AZURE_SUBSCRIPTION_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")
+        }
         with patch.dict(os.environ, env_clean, clear=True):
             # Azure SDK available but no subscription ID
-            with patch("azure.identity.DefaultAzureCredential", MagicMock()):
-                with patch("azure.mgmt.compute.ComputeManagementClient", MagicMock()):
-                    with pytest.raises(CloudDiscoveryNotConfiguredError) as exc_info:
-                        disc.discover_azure("test-org")
+            with pytest.raises(CloudDiscoveryNotConfiguredError) as exc_info:
+                disc.discover_azure("test-org")
 
         assert exc_info.value.provider == "azure"
         assert "AZURE_SUBSCRIPTION_ID" in exc_info.value.reason
@@ -186,18 +209,19 @@ class TestDiscoverAzureHonesty:
 
         assert exc_info.value.provider == "azure"
 
-    def test_no_fabricated_assets_in_db(self, tmp_path):
+    def test_no_fabricated_assets_in_db(self, tmp_path, azure_sdk):
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("AZURE_SUBSCRIPTION_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("AZURE_SUBSCRIPTION_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")
+        }
         with patch.dict(os.environ, env_clean, clear=True):
-            with patch("azure.identity.DefaultAzureCredential", MagicMock()):
-                with patch("azure.mgmt.compute.ComputeManagementClient", MagicMock()):
-                    with pytest.raises(CloudDiscoveryNotConfiguredError):
-                        disc.discover_azure("test-org")
+            with pytest.raises(CloudDiscoveryNotConfiguredError):
+                disc.discover_azure("test-org")
 
         assets = disc.get_asset_inventory("test-org", provider="azure")
         assert assets == []
@@ -208,15 +232,20 @@ class TestDiscoverAzureHonesty:
 # discover_gcp — no fabrication when unconfigured
 # ---------------------------------------------------------------------------
 
+
 class TestDiscoverGcpHonesty:
     def test_raises_when_project_missing(self, tmp_path):
-        from core.cloud_discovery import CloudDiscoveryNotConfiguredError
         import sys
+
+        from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("GCP_PROJECT_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("GCP_PROJECT_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")
+        }
         # Inject a fake google.cloud.compute_v1 so the SDK availability check
         # passes — but GCP_PROJECT_ID is absent so we still get the error.
         fake_compute = MagicMock()
@@ -229,17 +258,24 @@ class TestDiscoverGcpHonesty:
         assert "GCP_PROJECT_ID" in exc_info.value.reason
 
     def test_raises_when_sdk_missing(self, tmp_path):
-        from core.cloud_discovery import CloudDiscoveryNotConfiguredError
         import sys
+
+        from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"
+        }
         # Remove google.cloud.compute_v1 from sys.modules so the import inside
         # discover_gcp raises ImportError.
-        modules_clean = {k: v for k, v in sys.modules.items()
-                         if not k.startswith("google.cloud.compute_v1")}
+        modules_clean = {
+            k: v
+            for k, v in sys.modules.items()
+            if not k.startswith("google.cloud.compute_v1")
+        }
         with patch.dict(os.environ, env_clean, clear=True):
             with patch.dict(sys.modules, modules_clean, clear=True):
                 # Ensure any attempt to import google.cloud.compute_v1 fails.
@@ -250,13 +286,17 @@ class TestDiscoverGcpHonesty:
         assert exc_info.value.provider == "gcp"
 
     def test_no_fabricated_assets_in_db(self, tmp_path):
-        from core.cloud_discovery import CloudDiscoveryNotConfiguredError
         import sys
+
+        from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("GCP_PROJECT_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("GCP_PROJECT_ID", "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")
+        }
         fake_compute = MagicMock()
         with patch.dict(os.environ, env_clean, clear=True):
             with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
@@ -272,51 +312,58 @@ class TestDiscoverGcpHonesty:
 # discover_all — honest aggregation
 # ---------------------------------------------------------------------------
 
+
 class TestDiscoverAllHonesty:
-    def test_raises_when_all_unconfigured(self, tmp_path):
+    def test_raises_when_all_unconfigured(
+        self, tmp_path, aws_no_credentials, azure_sdk
+    ):
         """All three providers unconfigured → single CloudDiscoveryNotConfiguredError."""
-        import sys
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("AZURE_SUBSCRIPTION_ID", "GCP_PROJECT_ID",
-                                  "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in (
+                "AZURE_SUBSCRIPTION_ID",
+                "GCP_PROJECT_ID",
+                "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK",
+            )
+        }
         fake_compute = MagicMock()
         with patch.dict(os.environ, env_clean, clear=True):
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                with patch("azure.identity.DefaultAzureCredential", MagicMock()):
-                    with patch("azure.mgmt.compute.ComputeManagementClient", MagicMock()):
-                        with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
-                            with pytest.raises(CloudDiscoveryNotConfiguredError) as exc_info:
-                                disc.discover_all("test-org")
+            with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
+                with pytest.raises(CloudDiscoveryNotConfiguredError) as exc_info:
+                    disc.discover_all("test-org")
 
         assert exc_info.value.provider == "all"
         assert "unconfigured" in exc_info.value.reason
 
-    def test_zero_assets_when_all_unconfigured(self, tmp_path):
+    def test_zero_assets_when_all_unconfigured(
+        self, tmp_path, aws_no_credentials, azure_sdk
+    ):
         """DB must be empty after an all-unconfigured discover_all attempt."""
-        import sys
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("AZURE_SUBSCRIPTION_ID", "GCP_PROJECT_ID",
-                                  "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in (
+                "AZURE_SUBSCRIPTION_ID",
+                "GCP_PROJECT_ID",
+                "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK",
+            )
+        }
         fake_compute = MagicMock()
         with patch.dict(os.environ, env_clean, clear=True):
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                with patch("azure.identity.DefaultAzureCredential", MagicMock()):
-                    with patch("azure.mgmt.compute.ComputeManagementClient", MagicMock()):
-                        with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
-                            with pytest.raises(CloudDiscoveryNotConfiguredError):
-                                disc.discover_all("test-org")
+            with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
+                with pytest.raises(CloudDiscoveryNotConfiguredError):
+                    disc.discover_all("test-org")
 
         all_assets = disc.get_asset_inventory("test-org")
         assert all_assets == []
@@ -328,6 +375,7 @@ class TestDiscoverAllHonesty:
 # ---------------------------------------------------------------------------
 # Test-mock escape hatch
 # ---------------------------------------------------------------------------
+
 
 class TestMockEscapeHatch:
     """FIXOPS_CLOUD_DISCOVERY_TEST_MOCK=1 must return synthetic data (test use only)."""
@@ -356,40 +404,43 @@ class TestMockEscapeHatch:
         providers = {a.provider for a in assets}
         assert providers == {"gcp"}
 
-    def test_mock_not_active_without_flag(self, tmp_path):
+    def test_mock_not_active_without_flag(self, tmp_path, aws_no_credentials):
         """Without the flag, we must NOT get fabricated assets (error instead)."""
         from core.cloud_discovery import CloudDiscoveryNotConfiguredError
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"
+        }
         with patch.dict(os.environ, env_clean, clear=True):
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                with pytest.raises(CloudDiscoveryNotConfiguredError):
-                    disc.discover_aws("test-org")
+            with pytest.raises(CloudDiscoveryNotConfiguredError):
+                disc.discover_aws("test-org")
 
 
 # ---------------------------------------------------------------------------
 # Router — HTTP 422 on not-configured
 # ---------------------------------------------------------------------------
 
+
 class TestRouterHonesty:
     """The router must return 422 (not 200 with fake assets, not 500) when
     cloud credentials are absent."""
 
     def _get_test_client(self):
+        from apps.api.cloud_discovery_router import router
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from apps.api.cloud_discovery_router import router
+
         app = FastAPI()
         app.include_router(router)
         return TestClient(app, raise_server_exceptions=False)
 
-    def test_discover_aws_returns_422_when_unconfigured(self, tmp_path):
-        from core.cloud_discovery import CloudDiscoveryNotConfiguredError, _instance
+    def test_discover_aws_returns_422_when_unconfigured(
+        self, tmp_path, aws_no_credentials
+    ):
         import core.cloud_discovery as cd_module
 
         # Patch singleton to a fresh instance
@@ -398,17 +449,19 @@ class TestRouterHonesty:
 
         client = self._get_test_client()
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"
+        }
         with patch.dict(os.environ, env_clean, clear=True):
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                resp = client.post("/api/v1/cloud/discover/aws", json={"org_id": "test-org"})
+            resp = client.post(
+                "/api/v1/cloud/discover/aws", json={"org_id": "test-org"}
+            )
 
-        assert resp.status_code == 422, (
-            f"Expected 422 but got {resp.status_code}: {resp.text}"
-        )
+        assert (
+            resp.status_code == 422
+        ), f"Expected 422 but got {resp.status_code}: {resp.text}"
         body = resp.json()
         detail = body.get("detail", {})
         assert detail.get("configured") is False
@@ -418,7 +471,9 @@ class TestRouterHonesty:
         # Reset singleton
         cd_module._instance = None
 
-    def test_discover_aws_response_has_no_fabricated_assets(self, tmp_path):
+    def test_discover_aws_response_has_no_fabricated_assets(
+        self, tmp_path, aws_no_credentials
+    ):
         """422 body must not contain any fabricated asset identifiers."""
         import core.cloud_discovery as cd_module
 
@@ -427,24 +482,27 @@ class TestRouterHonesty:
 
         client = self._get_test_client()
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k != "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK"
+        }
         with patch.dict(os.environ, env_clean, clear=True):
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                resp = client.post("/api/v1/cloud/discover/aws", json={"org_id": "test-org"})
+            resp = client.post(
+                "/api/v1/cloud/discover/aws", json={"org_id": "test-org"}
+            )
 
         response_text = resp.text
         for fid in FABRICATED_AWS_IDS:
-            assert fid not in response_text, (
-                f"Fabricated identifier '{fid}' found in 422 response body"
-            )
+            assert (
+                fid not in response_text
+            ), f"Fabricated identifier '{fid}' found in 422 response body"
 
         cd_module._instance = None
 
-    def test_discover_all_returns_422_when_all_unconfigured(self, tmp_path):
-        import sys
+    def test_discover_all_returns_422_when_all_unconfigured(
+        self, tmp_path, aws_no_credentials, azure_sdk
+    ):
         import core.cloud_discovery as cd_module
 
         disc = _make_discovery(str(tmp_path / "db.sqlite"))
@@ -452,25 +510,27 @@ class TestRouterHonesty:
 
         client = self._get_test_client()
 
-        env_clean = {k: v for k, v in os.environ.items()
-                     if k not in ("AZURE_SUBSCRIPTION_ID", "GCP_PROJECT_ID",
-                                  "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK")}
+        env_clean = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in (
+                "AZURE_SUBSCRIPTION_ID",
+                "GCP_PROJECT_ID",
+                "FIXOPS_CLOUD_DISCOVERY_TEST_MOCK",
+            )
+        }
         fake_compute = MagicMock()
         with patch.dict(os.environ, env_clean, clear=True):
-            mock_session = MagicMock()
-            mock_session.get_credentials.return_value = None
-            with patch("boto3.Session", return_value=mock_session):
-                with patch("azure.identity.DefaultAzureCredential", MagicMock()):
-                    with patch("azure.mgmt.compute.ComputeManagementClient", MagicMock()):
-                        with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
-                            resp = client.post(
-                                "/api/v1/cloud/discover/all",
-                                json={"org_id": "test-org"},
-                            )
+            with patch.dict(sys.modules, {"google.cloud.compute_v1": fake_compute}):
+                resp = client.post(
+                    "/api/v1/cloud/discover/all",
+                    json={"org_id": "test-org"},
+                )
 
-        assert resp.status_code == 422, (
-            f"Expected 422 but got {resp.status_code}: {resp.text}"
-        )
+        assert (
+            resp.status_code == 422
+        ), f"Expected 422 but got {resp.status_code}: {resp.text}"
         cd_module._instance = None
 
 
@@ -478,8 +538,10 @@ class TestRouterHonesty:
 # Import smoke test
 # ---------------------------------------------------------------------------
 
+
 def test_import_smoke():
     """Both modules must import without error."""
+    from apps.api.cloud_discovery_router import router  # noqa: F401
     from core.cloud_discovery import (  # noqa: F401
         CloudAsset,
         CloudAssetType,
@@ -487,7 +549,7 @@ def test_import_smoke():
         CloudDiscoveryNotConfiguredError,
         get_cloud_discovery,
     )
-    from apps.api.cloud_discovery_router import router  # noqa: F401
+
     assert router is not None
 
 
@@ -495,7 +557,9 @@ def test_import_smoke():
 # Import-block helpers (used by patch)
 # ---------------------------------------------------------------------------
 
-_REAL_IMPORT = __builtins__.__import__ if hasattr(__builtins__, "__import__") else __import__
+_REAL_IMPORT = (
+    __builtins__.__import__ if hasattr(__builtins__, "__import__") else __import__
+)
 
 
 def _block_boto3(name, *args, **kwargs):

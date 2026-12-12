@@ -1,15 +1,16 @@
 """
 User and team database manager using SQLite.
 """
+
 import os
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import bcrypt
-
 from core.user_models import Team, TeamMember, User, UserRole, UserStatus
 
 
@@ -60,11 +61,17 @@ class UserDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Create or migrate the schema atomically across concurrent workers."""
+        with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
+            # executescript can commit a pending transaction, so acquire the
+            # writer lock inside the script, before any schema checks. The
+            # connection context commits both migrations or rolls them back.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY,
                     email TEXT UNIQUE NOT NULL,
@@ -85,7 +92,8 @@ class UserDB:
                     name TEXT UNIQUE NOT NULL,
                     description TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS team_members (
@@ -104,8 +112,6 @@ class UserDB:
                 CREATE INDEX IF NOT EXISTS idx_team_members_team ON team_members(team_id);
             """
             )
-            conn.commit()
-
             # Schema migration: users.org_id.
             #
             # teams got this treatment; users never did. Signup derives a
@@ -115,30 +121,42 @@ class UserDB:
             # tenant by API key and to the shared default tenant by password.
             # list_users(org_id=...) then had no column to filter on and returned
             # every user in every org.
-            ucols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            ucols = {
+                row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
             if "org_id" not in ucols:
                 import logging as _lu
+
                 _lu.getLogger(__name__).warning(
                     "LEGACY DB DETECTED: users.org_id missing — adding column and backfilling to 'default'"
                 )
-                conn.execute("ALTER TABLE users ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
-                conn.execute("UPDATE users SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_users_org_id ON users(org_id)")
-                conn.commit()
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
+                )
+                conn.execute(
+                    "UPDATE users SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''"
+                )
 
             # Schema migration: ensure org_id column exists on teams, backfill, and index.
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(teams)").fetchall()
+            }
             if "org_id" not in cols:
                 import logging as _l
+
                 _l.getLogger(__name__).warning(
                     "LEGACY DB DETECTED: teams.org_id missing — adding column and backfilling to 'default'"
                 )
-                conn.execute("ALTER TABLE teams ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
-                conn.execute("UPDATE teams SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_teams_org_id ON teams(org_id)")
-                conn.commit()
-        finally:
-            conn.close()
+                conn.execute(
+                    "ALTER TABLE teams ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
+                )
+                conn.execute(
+                    "UPDATE teams SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''"
+                )
+
+            # Also repair missing indexes on previously migrated databases.
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_users_org_id ON users(org_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_teams_org_id ON teams(org_id)")
 
     def hash_password(self, password: str) -> str:
         """Hash password using bcrypt."""
@@ -209,12 +227,16 @@ class UserDB:
         finally:
             conn.close()
 
-    def list_users(self, org_id: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[User]:
+    def list_users(
+        self, org_id: Optional[str] = None, limit: int = 100, offset: int = 0
+    ) -> List[User]:
         """List users with pagination, optionally filtered by org_id."""
         conn = self._get_connection()
         try:
             # Graceful: check if org_id column exists
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
             if org_id is not None:
                 # Fail CLOSED. This previously logged "org_id column missing"
                 # and then returned every user in every org — the caller asked
@@ -243,7 +265,9 @@ class UserDB:
         """Return total count of users, optionally scoped to org_id."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
             if org_id is not None:
                 # Same fail-closed rule as list_users: a scoped count that
                 # quietly counts every tenant is worse than an error.
@@ -334,9 +358,12 @@ class UserDB:
             if not row:
                 return None
             if org_id is not None:
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(teams)").fetchall()}
+                cols = {
+                    r[1] for r in conn.execute("PRAGMA table_info(teams)").fetchall()
+                }
                 if "org_id" not in cols:
                     import logging as _l
+
                     _l.getLogger(__name__).warning(
                         "LEGACY DB DETECTED: teams.org_id missing — returning None for safety"
                     )
@@ -347,11 +374,15 @@ class UserDB:
         finally:
             conn.close()
 
-    def list_teams(self, org_id: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[Team]:
+    def list_teams(
+        self, org_id: Optional[str] = None, limit: int = 100, offset: int = 0
+    ) -> List[Team]:
         """List teams with pagination, optionally filtered by org_id."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(teams)").fetchall()}
+            cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(teams)").fetchall()
+            }
             if org_id is not None and "org_id" in cols:
                 rows = conn.execute(
                     "SELECT * FROM teams WHERE org_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
@@ -360,6 +391,7 @@ class UserDB:
             else:
                 if org_id is not None and "org_id" not in cols:
                     import logging as _l
+
                     _l.getLogger(__name__).warning(
                         "LEGACY DB DETECTED: teams.org_id missing — returning empty for safety, run migration"
                     )
@@ -458,7 +490,8 @@ class UserDB:
             last_name=row["last_name"],
             role=UserRole(row["role"]),
             status=UserStatus(row["status"]),
-            org_id=(row["org_id"] if "org_id" in row.keys() else "default") or "default",
+            org_id=(row["org_id"] if "org_id" in row.keys() else "default")
+            or "default",
             department=row["department"],
             created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]),

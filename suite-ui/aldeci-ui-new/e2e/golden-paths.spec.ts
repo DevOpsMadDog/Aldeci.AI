@@ -15,7 +15,8 @@
  *
  * Failures upload screenshots automatically (configured in playwright.config.ts).
  */
-import { test, expect, type Page, type Request } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { signInLegacy as authenticate } from "./helpers/sign-in-legacy";
 
 const API_BASE = process.env.VITE_API_URL || "http://localhost:8000";
 const API_TOKEN =
@@ -23,76 +24,61 @@ const API_TOKEN =
   "fixops_ent_REDACTED_SET_FIXOPS_API_TOKEN";
 const ORG_ID = "verify-test";
 
-/** Inject API key + org_id into localStorage so apiFetch helpers pick them up. */
-async function authenticate(page: Page): Promise<void> {
-  await page.addInitScript(
-    ({ token, org }) => {
-      window.localStorage.setItem("aldeci.authToken", token);
-      window.localStorage.setItem("aldeci.orgId", org);
-    },
-    { token: API_TOKEN, org: ORG_ID },
-  );
-}
-
-async function apiCallsCount(page: Page): Promise<number> {
-  const reqs: Request[] = [];
-  page.on("request", (req) => {
-    if (req.url().includes("/api/v1/")) reqs.push(req);
-  });
-  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => {});
-  return reqs.length;
-}
-
 test.describe("ALdeci Golden Paths E2E", () => {
   test.beforeEach(async ({ page }) => {
     await authenticate(page);
   });
 
+  // Exercise the old links, but verify the actual destination and its data.
+  async function openDashboard(
+    page: Page, link: string, destination: string, heading: string, apiPath: string,
+  ) {
+    const [response] = await Promise.all([
+      page.waitForResponse((res) =>
+        res.request().method() === "GET" && new URL(res.url()).pathname === apiPath,
+      ),
+      page.goto(link),
+    ]);
+    await expect(page).toHaveURL(destination);
+    expect(response.status(), apiPath).toBe(200);
+    const data = await response.json();
+    expect(data, apiPath).not.toHaveProperty("error");
+    await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+    return data;
+  }
+
+  async function openFindings(page: Page, link: string) {
+    const data = await openDashboard(page, link, "/findings", "Findings Explorer", "/api/v1/findings");
+    const records = Array.isArray(data) ? data : data.findings ?? data.items;
+    expect(Array.isArray(records), "findings list in API response").toBe(true);
+    return records as { title: string }[];
+  }
+
   test("1. Login and land on home page", async ({ page }) => {
-    await page.goto("/");
-    await expect(page).toHaveURL(/localhost:5173/);
-    // Page should render (any heading or nav element present)
-    const body = await page.locator("body").textContent();
-    expect(body, "page body should not be empty").toBeTruthy();
+    await openDashboard(page, "/", "/executive", "CISO Dashboard", "/api/v1/analytics/dashboard/overview");
   });
 
   test("2. Security Findings dashboard loads with real API call", async ({ page }) => {
-    const apiHits: string[] = [];
-    page.on("request", (req) => {
-      if (req.url().includes("/api/v1/security-findings")) apiHits.push(req.url());
-    });
-    await page.goto("/security-findings");
-    await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-    // At least the findings list endpoint must be hit
-    expect(apiHits.length, "real /api/v1/security-findings call must fire").toBeGreaterThan(0);
-    // Heading is rendered
-    await expect(page.getByRole("heading", { name: /Security Findings/i })).toBeVisible({
-      timeout: 15_000,
-    });
+    await openFindings(page, "/security-findings");
+    await expect(page.getByRole("columnheader", { name: "Title", exact: true })).toBeVisible();
   });
 
   test("3. CSPM dashboard loads with real API call", async ({ page }) => {
-    const apiHits: string[] = [];
-    page.on("request", (req) => {
-      if (req.url().includes("/api/v1/cspm")) apiHits.push(req.url());
-    });
-    await page.goto("/cspm");
-    await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-    expect(apiHits.length, "real /api/v1/cspm call must fire").toBeGreaterThan(0);
-    await expect(page.getByRole("heading", { name: /CSPM/i })).toBeVisible({ timeout: 15_000 });
+    const data = await openDashboard(
+      page, "/cspm", "/compliance?tab=cspm", "Compliance & Governance",
+      "/api/v1/compliance-engine/frameworks",
+    );
+    expect(Array.isArray(data.frameworks), "compliance frameworks in API response").toBe(true);
+    await expect(page.getByRole("tab", { name: "Framework Overview", exact: true })).toBeVisible();
   });
 
   test("4. Alert Triage dashboard loads with real API call", async ({ page }) => {
-    const apiHits: string[] = [];
-    page.on("request", (req) => {
-      if (req.url().includes("/api/v1/alert-triage")) apiHits.push(req.url());
-    });
-    await page.goto("/alert-triage");
-    await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-    expect(apiHits.length, "real /api/v1/alert-triage call must fire").toBeGreaterThan(0);
-    await expect(page.getByRole("heading", { name: /Alert Triage/i })).toBeVisible({
-      timeout: 15_000,
-    });
+    const data = await openDashboard(
+      page, "/alert-triage", "/incidents", "Incident Response", "/api/v1/incidents/",
+    );
+    const incidents = Array.isArray(data) ? data : data.items ?? data.incidents;
+    expect(Array.isArray(incidents), "incident list in API response").toBe(true);
+    await expect(page.getByPlaceholder("Search incidents...", { exact: true })).toBeVisible();
   });
 
   test("5. Trigger SAST scan endpoint via API", async ({ request }) => {
@@ -110,12 +96,23 @@ test.describe("ALdeci Golden Paths E2E", () => {
   });
 
   test("6. View finding detail or empty state on Security Findings", async ({ page }) => {
-    await page.goto("/security-findings");
-    await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
-    const tableExists = await page.locator("table").count();
-    const emptyExists = await page.getByText(/No findings|No real-time/i).count();
-    // EITHER a populated table OR a real EmptyState — never a hardcoded mock placeholder
-    expect(tableExists + emptyExists).toBeGreaterThan(0);
+    const records = await openFindings(page, "/findings");
+    const body = page.getByRole("table").locator("tbody");
+    const empty = body.getByText("No findings match the current filters.", { exact: true });
+    if (records.length === 0) {
+      await expect(empty).toBeVisible();
+      await expect(body.getByRole("checkbox")).toHaveCount(0);
+    } else {
+      await expect(empty).toHaveCount(0);
+      const row = body.getByRole("row").first();
+      await expect(row.getByRole("checkbox")).toBeVisible();
+      // The explorer sorts by risk, so its first row need not be API item zero.
+      const text = await row.innerText();
+      const record = records.find(({ title }) => title && text.includes(title));
+      expect(record, "first displayed finding should come from the API").toBeDefined();
+      await row.getByText(record!.title, { exact: true }).click();
+      await expect(page.getByRole("heading", { level: 2, name: record!.title, exact: true })).toBeVisible();
+    }
   });
 
   test("7. Live Event Stream widget mounts on Security Findings", async ({ page }) => {

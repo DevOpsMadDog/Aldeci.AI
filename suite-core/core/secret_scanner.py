@@ -28,6 +28,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.sqlite_wal import connect_wal
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ def _tg_emit(event_type: str, payload: dict) -> None:
             bus.emit(event_type, payload)
     except Exception:
         pass
+
 
 _DB_ENV = "FIXOPS_DATA_DIR"
 _DEFAULT_DB_DIR = ".fixops_data"
@@ -192,7 +194,10 @@ _BUILTIN_PATTERNS: List[SecretPattern] = [
     # Azure
     SecretPattern(
         type=SecretType.AZURE_KEY,
-        pattern=r"(?i)(?:azure|az)[_\-\s]*(?:storage[_\-\s]*)?(?:account[_\-\s]*)?(?:key|secret|connection[_\-\s]*string)[\"'\s]*[:=][\"'\s]*([A-Za-z0-9+/=]{44,88})",
+        pattern=(
+            r"(?i)(?:azure|az)[_\-\s]*(?:storage[_\-\s]*)?(?:account[_\-\s]*)?(?:key|se"
+            r"cret|connection[_\-\s]*string)[\"'\s]*[:=][\"'\s]*([A-Za-z0-9+/=]{44,88})"
+        ),
         description="Azure Storage Key / Connection String secret",
         severity="critical",
         false_positive_patterns=[r"EXAMPLE", r"YOUR_KEY", r"<YOUR"],
@@ -233,7 +238,9 @@ _BUILTIN_PATTERNS: List[SecretPattern] = [
         pattern=r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
         description="JSON Web Token (JWT)",
         severity="medium",
-        false_positive_patterns=[r"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0"],
+        false_positive_patterns=[
+            r"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ],
     ),
     # Database URLs
     SecretPattern(
@@ -247,7 +254,7 @@ _BUILTIN_PATTERNS: List[SecretPattern] = [
             r"<user>",
             r"YOUR_PASSWORD",
             r"://[^:@\s]*EXAMPLE[^:@\s]*:",  # EXAMPLE in username portion only
-            r":\bEXAMPLE\b",                  # EXAMPLE as the literal password
+            r":\bEXAMPLE\b",  # EXAMPLE as the literal password
         ],
     ),
     # Generic API Key patterns
@@ -349,17 +356,46 @@ _BUILTIN_PATTERNS: List[SecretPattern] = [
 
 # File extensions to skip during directory scan
 _SKIP_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".svg",
-    ".pdf", ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z",
-    ".exe", ".dll", ".so", ".dylib", ".bin", ".wasm",
-    ".pyc", ".pyo", ".class", ".jar",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".bmp",
+    ".ico",
+    ".svg",
+    ".pdf",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".bz2",
+    ".xz",
+    ".7z",
+    ".exe",
+    ".dll",
+    ".so",
+    ".dylib",
+    ".bin",
+    ".wasm",
+    ".pyc",
+    ".pyo",
+    ".class",
+    ".jar",
     ".lock",  # dependency lock files often have hashes that look like keys
 }
 
 # Directories to skip
 _SKIP_DIRS = {
-    ".git", "__pycache__", "node_modules", ".venv", "venv",
-    ".tox", "dist", "build", ".cache", ".mypy_cache", ".pytest_cache",
+    ".git",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".tox",
+    "dist",
+    "build",
+    ".cache",
+    ".mypy_cache",
+    ".pytest_cache",
 }
 
 
@@ -379,7 +415,9 @@ class SecretScanner:
 
     def __init__(self, db_path: Optional[str] = None) -> None:
         self._db_path = Path(db_path) if db_path else _db_path()
-        self._compiled: List[tuple[SecretPattern, re.Pattern[str], List[re.Pattern[str]]]] = []
+        self._compiled: List[
+            tuple[SecretPattern, re.Pattern[str], List[re.Pattern[str]]]
+        ] = []
         self._init_db()
         self._load_patterns()
 
@@ -389,8 +427,7 @@ class SecretScanner:
 
     def _conn(self) -> sqlite3.Connection:
         if not hasattr(_THREAD_LOCAL, "secret_scanner_conn"):
-            conn = sqlite3.connect(str(self._db_path))
-            conn.execute("PRAGMA journal_mode=WAL")
+            conn = connect_wal(self._db_path)
             conn.row_factory = sqlite3.Row
             _THREAD_LOCAL.secret_scanner_conn = conn
         return _THREAD_LOCAL.secret_scanner_conn
@@ -451,6 +488,7 @@ class SecretScanner:
             conn = self._conn()
             rows = conn.execute("SELECT * FROM custom_patterns").fetchall()
             import json as _json
+
             for row in rows:
                 fp_raw = row["false_positive_patterns"]
                 try:
@@ -472,18 +510,25 @@ class SecretScanner:
         for sp in all_patterns:
             try:
                 compiled_re = re.compile(sp.pattern, re.IGNORECASE | re.MULTILINE)
-                compiled_fp = [re.compile(fp, re.IGNORECASE) for fp in sp.false_positive_patterns]
+                compiled_fp = [
+                    re.compile(fp, re.IGNORECASE) for fp in sp.false_positive_patterns
+                ]
                 self._compiled.append((sp, compiled_re, compiled_fp))
             except re.error as exc:
-                logger.warning("Invalid pattern for %s: %s — %s", sp.type, sp.pattern, exc)
+                logger.warning(
+                    "Invalid pattern for %s: %s — %s", sp.type, sp.pattern, exc
+                )
 
     def get_patterns(self) -> List[SecretPattern]:
         """Return all active detection patterns."""
         return [sp for sp, _, _ in self._compiled]
 
-    def add_custom_pattern(self, pattern: SecretPattern, org_id: str = "default") -> None:
+    def add_custom_pattern(
+        self, pattern: SecretPattern, org_id: str = "default"
+    ) -> None:
         """Persist a custom pattern and reload compiled patterns."""
         import json as _json
+
         conn = self._conn()
         conn.execute(
             """
@@ -530,7 +575,9 @@ class SecretScanner:
                 return True
         return False
 
-    def _dedup_key(self, file_path: str, line_number: int, secret_type: SecretType, masked: str) -> str:
+    def _dedup_key(
+        self, file_path: str, line_number: int, secret_type: SecretType, masked: str
+    ) -> str:
         raw = f"{file_path}:{line_number}:{secret_type}:{masked}"
         return hashlib.sha256(raw.encode()).hexdigest()
 
@@ -586,7 +633,10 @@ class SecretScanner:
                 self._persist_secret(secret, dedup)
                 found.append(secret)
 
-        _tg_emit("secret_scanner.scan_text", {"file_path": file_path, "org_id": org_id, "secrets_found": len(found)})
+        _tg_emit(
+            "secret_scanner.scan_text",
+            {"file_path": file_path, "org_id": org_id, "secrets_found": len(found)},
+        )
         return found
 
     def _persist_secret(self, secret: DetectedSecret, content_hash: str) -> None:
@@ -625,11 +675,15 @@ class SecretScanner:
         )
         conn.commit()
 
-    def scan_file(self, file_path: str, org_id: str = "default") -> List[DetectedSecret]:
+    def scan_file(
+        self, file_path: str, org_id: str = "default"
+    ) -> List[DetectedSecret]:
         """Scan a single file and return detected secrets."""
         p = Path(file_path)
         if not p.exists() or not p.is_file():
-            logger.debug("scan_file: path does not exist or is not a file: %s", file_path)
+            logger.debug(
+                "scan_file: path does not exist or is not a file: %s", file_path
+            )
             return []
         if p.suffix.lower() in _SKIP_EXTENSIONS:
             return []
@@ -653,7 +707,7 @@ class SecretScanner:
             return []
 
         compiled_excludes: List[re.Pattern[str]] = []
-        for ep in (exclude_patterns or []):
+        for ep in exclude_patterns or []:
             try:
                 compiled_excludes.append(re.compile(ep))
             except re.error:
@@ -739,7 +793,9 @@ class SecretScanner:
             _tg_emit("secret_scanner.mark_false_positive", {"secret_id": secret_id})
         return found
 
-    def mark_rotated(self, secret_id: str, rotated_by: str, new_key_prefix: Optional[str] = None) -> bool:
+    def mark_rotated(
+        self, secret_id: str, rotated_by: str, new_key_prefix: Optional[str] = None
+    ) -> bool:
         """Mark a secret as rotated and record the rotation. Returns True if found."""
         conn = self._conn()
         cursor = conn.execute(
@@ -764,7 +820,10 @@ class SecretScanner:
             ),
         )
         conn.commit()
-        _tg_emit("secret_scanner.mark_rotated", {"secret_id": secret_id, "rotated_by": rotated_by})
+        _tg_emit(
+            "secret_scanner.mark_rotated",
+            {"secret_id": secret_id, "rotated_by": rotated_by},
+        )
         return True
 
     # ------------------------------------------------------------------

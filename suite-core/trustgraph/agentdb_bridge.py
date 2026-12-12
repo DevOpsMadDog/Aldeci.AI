@@ -34,8 +34,8 @@ Two write paths
        memory_entries(id, key, namespace, content, embedding, embedding_model,
                       embedding_dimensions, tags, metadata, ...)
    Embedding is computed via ONNX MiniLM (384-dim) if available; otherwise we
-   write a deterministic hash-based pseudo-embedding so search still works
-   (cosine over hash buckets is degraded but non-zero — better than nothing).
+   keep writing the compatible hash vector and rank stored text by lexical
+   overlap. Hashes of whole strings do not measure similarity.
 
 2. **CLI fallback** (~2-4s, for tooling or when SQLite is locked):
    ``ruflo memory store -k <key> --value <json>`` — slow but always works.
@@ -70,6 +70,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import threading
@@ -175,6 +176,19 @@ class _EmbeddingProvider:
         raise NotImplementedError
 
 
+def _terms(text: str) -> set[str]:
+    """Unique Unicode terms; repeated fields in the JSON tail get no extra votes."""
+    return set(re.findall(r"[^\W_]+", (text or "").casefold()))
+
+
+def _lexical_cosine(query_terms: set[str], content: str) -> float:
+    """Cosine of binary word vectors for disconnected, model-free retrieval."""
+    terms = _terms(content)
+    if not query_terms or not terms:
+        return 0.0
+    return len(query_terms & terms) / math.sqrt(len(query_terms) * len(terms))
+
+
 class _HashEmbeddingProvider(_EmbeddingProvider):
     """Deterministic 384-dim pseudo-embedding from BLAKE2b hash buckets.
 
@@ -184,8 +198,8 @@ class _HashEmbeddingProvider(_EmbeddingProvider):
     - Different texts get different vectors (collision rate <0.1% at 384 dims)
     - Zero dependencies, microseconds to compute
 
-    Quality: OK for keyword-overlap retrieval, no semantic understanding.
-    Used as the safety net when ONNX MiniLM isn't available.
+    Retained for compatibility with existing files. These whole-text digests
+    cannot rank partial matches. Search uses lexical cosine in this mode.
     """
 
     name = "hash-blake2b"
@@ -255,15 +269,21 @@ class _MiniLMEmbeddingProvider(_EmbeddingProvider):
                 return False
 
     def embed(self, text: str) -> List[float]:
+        return self.embed_named(text)[0]
+
+    def embed_named(self, text: str) -> tuple[List[float], str]:
+        """Keep the vector and its actual model together, even on encode errors."""
         if not self._try_load() or self._model is None:
-            return self._fallback.embed(text)
+            return self._fallback.embed(text), self._fallback.name
         try:
             vec = self._model.encode(text or "", convert_to_numpy=False)
             # sentence-transformers may return torch tensor or list
-            return [float(x) for x in vec]
+            return [float(x) for x in vec], self.name
         except Exception as exc:  # noqa: BLE001
-            logger.debug("agentdb_bridge: MiniLM encode failed (%s) — hash fallback", exc)
-            return self._fallback.embed(text)
+            logger.debug(
+                "agentdb_bridge: MiniLM encode failed (%s) — hash fallback", exc
+            )
+            return self._fallback.embed(text), self._fallback.name
 
     @property
     def effective_name(self) -> str:
@@ -294,30 +314,33 @@ class AgentDBBridge:
     ) -> None:
         # Honour env overrides
         if enabled is None:
-            enabled = os.environ.get("FIXOPS_AGENTDB_ENABLED", "1") not in ("0", "false", "no")
+            enabled = os.environ.get("FIXOPS_AGENTDB_ENABLED", "1") not in (
+                "0",
+                "false",
+                "no",
+            )
         if os.environ.get("FIXOPS_TEST_MODE", "0") == "1" and enabled is None:
             # Tests opt in explicitly via constructor
             enabled = False
         self.enabled = bool(enabled)
 
         self.db_path = (
-            db_path
-            or os.environ.get("FIXOPS_AGENTDB_PATH")
-            or _DEFAULT_DB_PATH
+            db_path or os.environ.get("FIXOPS_AGENTDB_PATH") or _DEFAULT_DB_PATH
         )
         self.use_cli_fallback = (
             use_cli_fallback
             if use_cli_fallback is not None
-            else os.environ.get("FIXOPS_AGENTDB_USE_CLI_FALLBACK", "0") not in ("0", "false", "no")
+            else os.environ.get("FIXOPS_AGENTDB_USE_CLI_FALLBACK", "0")
+            not in ("0", "false", "no")
         )
 
         embed_model_name = (
-            embed_model
-            or os.environ.get("FIXOPS_AGENTDB_EMBED_MODEL")
-            or "minilm"
+            embed_model or os.environ.get("FIXOPS_AGENTDB_EMBED_MODEL") or "minilm"
         ).lower()
         self.embedder: _EmbeddingProvider = (
-            _MiniLMEmbeddingProvider() if embed_model_name == "minilm" else _HashEmbeddingProvider()
+            _MiniLMEmbeddingProvider()
+            if embed_model_name == "minilm"
+            else _HashEmbeddingProvider()
         )
 
         self._local = threading.local()
@@ -366,7 +389,9 @@ class AgentDBBridge:
                 logger.info("agentdb_bridge: AgentDB ready at %s", self.db_path)
                 return True
             except Exception as exc:  # noqa: BLE001
-                logger.warning("agentdb_bridge: init failed (%s) — writes disabled", exc)
+                logger.warning(
+                    "agentdb_bridge: init failed (%s) — writes disabled", exc
+                )
                 self._init_ok = False
                 return False
 
@@ -416,8 +441,7 @@ class AgentDBBridge:
             content = self._render_content(event_type, payload)
             entry_key = key or self._make_key(event_type, payload)
 
-            embedding = self.embedder.embed(content)
-            embedder_name = self._effective_embedder_name()
+            embedding, embedder_name = self._embed_named(content)
             metadata = {
                 "event_type": event_type,
                 "source": "trustgraph_event_bus",
@@ -456,11 +480,14 @@ class AgentDBBridge:
                 # UNIQUE(namespace,key) collision: update in place.
                 conn.execute(
                     """UPDATE memory_entries
-                       SET content=?, embedding=?, metadata=?, updated_at=?
+                       SET content=?, embedding=?, embedding_model=?,
+                           embedding_dimensions=?, metadata=?, updated_at=?
                        WHERE namespace=? AND key=?""",
                     (
                         content,
                         json.dumps(embedding),
+                        embedder_name,
+                        self.embedder.dim,
                         json.dumps(metadata, default=str),
                         now_ms,
                         namespace,
@@ -520,10 +547,9 @@ class AgentDBBridge:
     ) -> List[AgentDBSearchResult]:
         """Top-k cosine-nearest neighbours for ``query``.
 
-        We compute cosine in Python over the candidate set. AgentDB ships with
-        HNSW indexes via the WASM binding — but the Python side reads the
-        raw embedding column. For typical TrustGraph tenant volumes (<100K
-        memory_entries per namespace) this is well under 100ms.
+        Use vector cosine for compatible model embeddings. When either side
+        is a whole-text hash, compare terms from the stored content instead.
+        This also works for existing rows without reindexing or network calls.
 
         Args:
             query: natural-language query string
@@ -536,19 +562,21 @@ class AgentDBBridge:
         """
         if not self.enabled or not self._ensure_initialised():
             return []
-        if not query:
+        if not query or not query.strip():
             return []
 
         try:
             self._searches += 1
-            query_vec = self.embedder.embed(query)
+            query_vec, query_model = self._embed_named(query)
             if not query_vec:
                 return []
+            hash_query = query_model == _HashEmbeddingProvider.name
+            query_terms = _terms(query)
 
             conn = self._get_conn()
             sql = (
                 "SELECT id, key, namespace, content, embedding, embedding_dimensions,"
-                " metadata, created_at FROM memory_entries"
+                " embedding_model, metadata, created_at FROM memory_entries"
                 " WHERE status='active' AND embedding IS NOT NULL"
             )
             params: List[Any] = []
@@ -566,7 +594,10 @@ class AgentDBBridge:
                     continue
                 if not emb or len(emb) != len(query_vec):
                     continue
-                sim = _cosine(query_vec, emb)
+                if hash_query or row["embedding_model"] == _HashEmbeddingProvider.name:
+                    sim = _lexical_cosine(query_terms, row["content"])
+                else:
+                    sim = _cosine(query_vec, emb)
                 if sim < min_similarity:
                     continue
                 try:
@@ -686,6 +717,11 @@ class AgentDBBridge:
     # Helpers
     # ------------------------------------------------------------------
 
+    def _embed_named(self, text: str) -> tuple[List[float], str]:
+        if isinstance(self.embedder, _MiniLMEmbeddingProvider):
+            return self.embedder.embed_named(text)
+        return self.embedder.embed(text), self._effective_embedder_name()
+
     def _effective_embedder_name(self) -> str:
         """Resolve the actual embedder name (post-fallback)."""
         eff = getattr(self.embedder, "effective_name", None)
@@ -705,7 +741,15 @@ class AgentDBBridge:
         LLM to introspect later.
         """
         try:
-            head_keys = ("title", "name", "description", "cve_id", "severity", "action", "reasoning")
+            head_keys = (
+                "title",
+                "name",
+                "description",
+                "cve_id",
+                "severity",
+                "action",
+                "reasoning",
+            )
             head_parts = [event_type]
             for k in head_keys:
                 v = payload.get(k)
@@ -791,7 +835,10 @@ class AgentDBBridge:
                 skipped += 1
                 continue
             try:
-                new_emb = self.embedder.embed(row["content"] or "")
+                new_emb, actual = self._embed_named(row["content"] or "")
+                if actual != current_name:
+                    failed += 1
+                    continue
                 if not new_emb:
                     skipped += 1
                     continue
@@ -810,7 +857,9 @@ class AgentDBBridge:
                 )
                 reindexed += 1
             except Exception as exc:  # noqa: BLE001
-                logger.debug("agentdb_bridge.reindex_all row=%s failed: %s", row["id"], exc)
+                logger.debug(
+                    "agentdb_bridge.reindex_all row=%s failed: %s", row["id"], exc
+                )
                 failed += 1
 
         if not dry_run and reindexed:
@@ -1055,7 +1104,7 @@ def async_queue_stats() -> Dict[str, int]:
     if conn is None:
         return out
     try:
-        for status, in conn.execute(
+        for (status,) in conn.execute(
             "SELECT status FROM agentdb_write_queue"
         ).fetchall():
             out["total"] += 1

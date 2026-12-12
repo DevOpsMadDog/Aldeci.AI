@@ -1,5 +1,5 @@
 /**
- * The nine flows, and who does each one.
+ * The overview, workflows, and their relevant roles.
  *
  * Navigation is organised around what a person came here to DO, not around the
  * shape of the backend. That inversion is the whole point: 300 screens grew
@@ -38,6 +38,7 @@ export interface Flow {
   label: string;
   /** One line a new user can act on. */
   purpose: string;
+  keywords?: string[];
   personas: Persona[];
   /** Measured to return tenant-varying data. */
   endpoints: string[];
@@ -45,6 +46,33 @@ export interface Flow {
 }
 
 export const FLOWS: Flow[] = [
+  {
+    id: "overview",
+    label: "Command centre",
+    keywords: ["security overview", "dashboard", "handoff", "home"],
+    purpose: "Open findings by severity, asset and supporting evidence.",
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/open", "/api/v1/findings/console/metadata/handoff"],
+    hotkey: "0",
+  },
+  {
+    id: "assets",
+    label: "Asset register",
+    purpose: "Review ownership and reporting sources for assets in imported open records.",
+    keywords: ["inventory", "sources", "owner", "asset intelligence", "unassigned"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/assets"],
+    hotkey: "a",
+  },
+  {
+    id: "lineage",
+    label: "Evidence map",
+    purpose: "See which tools supplied open records, which assets they describe and who owns the next step.",
+    keywords: ["lineage", "ownership", "assignee", "source", "provenance", "unassigned"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/lineage"],
+    hotkey: "e",
+  },
   {
     id: "ingest",
     label: "Bring findings in",
@@ -56,15 +84,15 @@ export const FLOWS: Flow[] = [
   {
     id: "triage",
     label: "Work the queue",
-    purpose: "Every open finding, deduplicated, with the decision already made for you.",
-    personas: ["analyst", "developer", "risk"],
+    purpose: "Search open findings and review the evidence behind each decision.",
+    personas: ["analyst", "developer", "risk", "executive"],
     endpoints: ["/api/v1/findings", "/api/v1/security-findings/summary", "/api/v1/deduplication/stats"],
     hotkey: "2",
   },
   {
     id: "decide",
     label: "See the verdict",
-    purpose: "Reachability crossed with exploit evidence — act now, schedule, watch or defer.",
+    purpose: "Review evidence quality and unresolved reachability across open findings.",
     personas: ["analyst", "risk", "threat-intel", "executive"],
     endpoints: ["/api/v1/pipeline/stages", "/api/v1/risk-scoring/summary", "/api/v1/findings"],
     hotkey: "3",
@@ -99,6 +127,24 @@ export const FLOWS: Flow[] = [
     hotkey: "6",
   },
   {
+    id: "metadata",
+    label: "Metadata quality",
+    purpose: "Check whether open findings are ready for handoff under an independently approved policy.",
+    keywords: ["proposal", "approve", "review", "assignee", "rules", "freshness", "evidence"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/metadata"],
+    hotkey: "m",
+  },
+  {
+    id: "history",
+    label: "Assurance history",
+    purpose: "Compare current record quality with approved baselines and inspect rule changes.",
+    keywords: ["audit", "comparison", "policy", "approval", "history", "handoff", "trend"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/metadata/history"],
+    hotkey: "h",
+  },
+  {
     id: "connect",
     label: "Connect systems",
     purpose: "Scanners, SIEM, EDR and threat feeds — what is wired, and what is live.",
@@ -116,8 +162,9 @@ export const FLOWS: Flow[] = [
   },
   {
     id: "coverage",
-    label: "See what we scan",
-    purpose: "Every capability this deployment has, and whether it is answering right now.",
+    label: "Source coverage",
+    keywords: ["see what we scan", "data availability"],
+    purpose: "Data availability and service status across all tenant assets.",
     // The first screen an evaluator wants and the last one we built. Nine
     // capabilities were live and invisible; this is where they became visible.
     personas: ["executive", "admin", "analyst", "compliance", "supply-chain"],
@@ -125,7 +172,7 @@ export const FLOWS: Flow[] = [
       "/api/v1/sast/summary",
       "/api/v1/secrets/",
       "/api/v1/iac/summary",
-      "/api/v1/cspm/posture",
+      "/api/v1/cspm/baseline-diff",
       "/api/v1/sbom/stats",
       "/api/v1/dast/stats",
       "/api/v1/reachability/stats",

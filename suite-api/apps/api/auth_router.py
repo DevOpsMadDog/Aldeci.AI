@@ -1,20 +1,40 @@
 """
 SSO/SAML authentication API endpoints.
 """
+import base64 as _b64
+import hashlib as _hashlib
+import hmac as _hmac
 import logging
 import os
+import re as _re
+import re as _sml_re
+import secrets as _secrets
+import secrets as _secrets_mod
 import sqlite3
+import time as _time
 import uuid
+import uuid as _uuid
+import zlib as _zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote as _quote
+from urllib.parse import urlencode as _ue
+from urllib.parse import urlencode as _urlencode
 
+import httpx as _httpx
 import jwt
 from apps.api.auth_deps import api_key_auth
 from apps.api.dependencies import get_org_id
 from apps.api.endpoint_rate_limit import enforce as _rl_enforce
+from core.audit_logger import AuditEvent as _AuditEvent
+from core.audit_logger import AuditLogger as _AuditLogger
+from core.audit_logger import create_audit_logger as _create_audit_logger
 from core.auth_db import AuthDB
 from core.auth_models import AuthProvider, SSOConfig, SSOStatus
+from core.first_admin import activate, provisioned
+from core.user_db import UserDB as _UserDB
+from core.user_models import UserStatus as _UserStatus
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
@@ -29,13 +49,14 @@ db = AuthDB()
 
 _DEV_TOKEN_JWT_ALG = "HS256"
 _DEV_TOKEN_TTL_SECONDS = 3600
-_DEV_TOKEN_AUDIT_DB = Path(os.getenv("FIXOPS_DEV_TOKEN_AUDIT_DB", "data/dev_token_audit.db"))
+_DEV_TOKEN_AUDIT_DB = Path(
+    os.getenv("FIXOPS_DEV_TOKEN_AUDIT_DB", "data/dev_token_audit.db")
+)
 
 # Ephemeral process-scoped secret: generated ONCE at import time when
 # FIXOPS_JWT_SECRET is absent.  It is intentionally NOT a static constant —
 # tokens signed with it are invalid after a process restart, which is the
 # correct behaviour for an unconfigured dev environment.  Never log this value.
-import secrets as _secrets_mod
 _EPHEMERAL_DEV_JWT_SECRET: str = _secrets_mod.token_hex(32)
 
 
@@ -306,6 +327,7 @@ class PaginatedSSOConfigResponse(BaseModel):
 # are hit before the caller has a token.
 # ---------------------------------------------------------------------------
 
+
 def _require_sso_admin(request: Request) -> str:
     """Enforce admin:all scope for SSO config management.
 
@@ -329,8 +351,11 @@ def _require_sso_admin(request: Request) -> str:
     return org_id
 
 
-@router.get("/sso", response_model=PaginatedSSOConfigResponse,
-            dependencies=[Depends(api_key_auth)])
+@router.get(
+    "/sso",
+    response_model=PaginatedSSOConfigResponse,
+    dependencies=[Depends(api_key_auth)],
+)
 async def list_sso_configs(
     request: Request,
     limit: int = Query(100, ge=1, le=1000),
@@ -347,8 +372,12 @@ async def list_sso_configs(
     }
 
 
-@router.post("/sso", response_model=SSOConfigResponse, status_code=201,
-             dependencies=[Depends(api_key_auth)])
+@router.post(
+    "/sso",
+    response_model=SSOConfigResponse,
+    status_code=201,
+    dependencies=[Depends(api_key_auth)],
+)
 async def create_sso_config(config_data: SSOConfigCreate, request: Request):
     """Create a new SSO configuration in the caller's org (admin:all required)."""
     org_id = _require_sso_admin(request)
@@ -367,8 +396,9 @@ async def create_sso_config(config_data: SSOConfigCreate, request: Request):
     return SSOConfigResponse(**created_config.to_dict())
 
 
-@router.get("/sso/{id}", response_model=SSOConfigResponse,
-            dependencies=[Depends(api_key_auth)])
+@router.get(
+    "/sso/{id}", response_model=SSOConfigResponse, dependencies=[Depends(api_key_auth)]
+)
 async def get_sso_config(id: str, request: Request):
     """Get SSO configuration by ID (admin:all required, org-scoped)."""
     org_id = _require_sso_admin(request)
@@ -381,8 +411,9 @@ async def get_sso_config(id: str, request: Request):
     return SSOConfigResponse(**config.to_dict())
 
 
-@router.put("/sso/{id}", response_model=SSOConfigResponse,
-            dependencies=[Depends(api_key_auth)])
+@router.put(
+    "/sso/{id}", response_model=SSOConfigResponse, dependencies=[Depends(api_key_auth)]
+)
 async def update_sso_config(id: str, config_data: SSOConfigUpdate, request: Request):
     """Update SSO configuration (admin:all required, org-scoped)."""
     org_id = _require_sso_admin(request)
@@ -414,8 +445,10 @@ async def update_sso_config(id: str, config_data: SSOConfigUpdate, request: Requ
 # API Key Management — creation, rotation, revocation, audit
 # ---------------------------------------------------------------------------
 
+
 class KeyCreateRequest(BaseModel):
     """Request to create a new API key."""
+
     name: str
     user_id: str
     role: str = "viewer"
@@ -425,11 +458,13 @@ class KeyCreateRequest(BaseModel):
 
 class KeyRotateRequest(BaseModel):
     """Request to rotate an existing API key."""
+
     performed_by: str = "admin"
 
 
 class KeyResponse(BaseModel):
     """API key record (no plaintext key)."""
+
     id: str
     key_prefix: str
     name: str
@@ -454,6 +489,7 @@ class KeyResponse(BaseModel):
 
 class KeyCreateResponse(KeyResponse):
     """Response from key creation — includes the plaintext key (shown ONCE)."""
+
     plaintext_key: str
 
 
@@ -461,6 +497,7 @@ def _get_key_manager():
     """Lazy-load key manager."""
     try:
         from core.key_manager import KeyManager
+
         return KeyManager()
     except (ImportError, OSError) as exc:
         raise HTTPException(status_code=503, detail=f"Key manager unavailable: {exc}")
@@ -477,8 +514,12 @@ def _require_admin(request: Request) -> None:
         )
 
 
-@router.post("/keys", response_model=KeyCreateResponse, status_code=201,
-             dependencies=[Depends(api_key_auth)])
+@router.post(
+    "/keys",
+    response_model=KeyCreateResponse,
+    status_code=201,
+    dependencies=[Depends(api_key_auth)],
+)
 async def create_api_key(req: KeyCreateRequest, request: Request):
     """Create a new managed API key with TTL and scope restrictions.
 
@@ -501,8 +542,11 @@ async def create_api_key(req: KeyCreateRequest, request: Request):
     return KeyCreateResponse(**resp)
 
 
-@router.post("/keys/{key_id}/rotate", response_model=KeyCreateResponse,
-             dependencies=[Depends(api_key_auth)])
+@router.post(
+    "/keys/{key_id}/rotate",
+    response_model=KeyCreateResponse,
+    dependencies=[Depends(api_key_auth)],
+)
 async def rotate_api_key(key_id: str, req: KeyRotateRequest, request: Request):
     """Rotate an API key — creates replacement, puts old key in grace period.
 
@@ -534,7 +578,9 @@ async def revoke_api_key(key_id: str, request: Request):
 
 
 @router.get("/keys", response_model=list, dependencies=[Depends(api_key_auth)])
-async def list_api_keys(request: Request, user_id: Optional[str] = None, include_revoked: bool = False):
+async def list_api_keys(
+    request: Request, user_id: Optional[str] = None, include_revoked: bool = False
+):
     """List managed API keys.
 
     AUTHZ-VULN-03: Requires admin/super_admin role.
@@ -546,7 +592,9 @@ async def list_api_keys(request: Request, user_id: Optional[str] = None, include
 
 
 @router.get("/keys/expiring", dependencies=[Depends(api_key_auth)])
-async def get_expiring_keys(request: Request, within_days: int = Query(default=7, ge=1, le=365)):
+async def get_expiring_keys(
+    request: Request, within_days: int = Query(default=7, ge=1, le=365)
+):
     """Get API keys expiring within the specified timeframe.
 
     AUTHZ-VULN-03: Requires admin/super_admin role.
@@ -554,7 +602,11 @@ async def get_expiring_keys(request: Request, within_days: int = Query(default=7
     _require_admin(request)
     km = _get_key_manager()
     keys = km.get_expiring_keys(within_days=within_days)
-    return {"expiring_within_days": within_days, "count": len(keys), "keys": [k.to_dict() for k in keys]}
+    return {
+        "expiring_within_days": within_days,
+        "count": len(keys),
+        "keys": [k.to_dict() for k in keys],
+    }
 
 
 @router.post("/keys/cleanup", dependencies=[Depends(api_key_auth)])
@@ -570,7 +622,9 @@ async def cleanup_expired_keys(request: Request):
 
 
 @router.get("/keys/{key_id}/audit", dependencies=[Depends(api_key_auth)])
-async def get_key_audit_log(key_id: str, request: Request, limit: int = Query(default=100, ge=1, le=1000)):
+async def get_key_audit_log(
+    key_id: str, request: Request, limit: int = Query(default=100, ge=1, le=1000)
+):
     """Get audit trail for a specific API key.
 
     AUTHZ-VULN-03: Requires admin/super_admin role.
@@ -586,10 +640,12 @@ async def get_key_audit_log(key_id: str, request: Request, limit: int = Query(de
 # GAP-050 — Role-view switcher
 # ---------------------------------------------------------------------------
 
+
 def _get_rbac_engine():
     """Lazy-load RBAC engine."""
     try:
         from core.rbac_engine import RBACEngine
+
         return RBACEngine()
     except (ImportError, OSError) as exc:
         raise HTTPException(status_code=503, detail=f"RBAC engine unavailable: {exc}")
@@ -604,6 +660,7 @@ def _caller_identity(request: Request) -> Dict[str, str]:
 
 class DisposableTokenCreate(BaseModel):
     """Request to mint a disposable scoped token."""
+
     scope: List[str] = Field(..., min_length=1)
     ttl_seconds: int = Field(..., gt=0, le=86400 * 30)
     purpose: str = Field(..., min_length=1, max_length=512)
@@ -611,6 +668,7 @@ class DisposableTokenCreate(BaseModel):
 
 class DisposableTokenCreateResponse(BaseModel):
     """Disposable token mint response — raw_token returned ONCE."""
+
     token_id: str
     raw_token: str
     expires_at: str
@@ -619,12 +677,17 @@ class DisposableTokenCreateResponse(BaseModel):
 
 class RoleViewCreate(BaseModel):
     """Request to switch role view."""
+
     target_role: str = Field(..., min_length=1)
     duration_seconds: int = Field(default=3600, gt=0, le=86400)
 
 
-@router.post("/disposable-token", response_model=DisposableTokenCreateResponse,
-             status_code=201, dependencies=[Depends(api_key_auth)])
+@router.post(
+    "/disposable-token",
+    response_model=DisposableTokenCreateResponse,
+    status_code=201,
+    dependencies=[Depends(api_key_auth)],
+)
 async def mint_disposable_token_endpoint(req: DisposableTokenCreate, request: Request):
     """Mint a disposable scoped token — raw token returned ONCE."""
     ident = _caller_identity(request)
@@ -653,7 +716,9 @@ async def revoke_disposable_token_endpoint(token_id: str, request: Request):
         revoked_by=ident["user_id"],
     )
     if not ok:
-        raise HTTPException(status_code=404, detail="Token not found or already revoked")
+        raise HTTPException(
+            status_code=404, detail="Token not found or already revoked"
+        )
     return {"status": "revoked", "token_id": token_id}
 
 
@@ -676,7 +741,9 @@ async def list_disposable_tokens_endpoint(
     # Tenant isolation: prevent cross-org listing unless caller has admin:all
     caller_scopes: list = getattr(request.state, "user_scopes", []) or []
     if target_org != ident["org_id"] and "admin:all" not in caller_scopes:
-        raise HTTPException(status_code=403, detail="Cannot list tokens from another org")
+        raise HTTPException(
+            status_code=403, detail="Cannot list tokens from another org"
+        )
     engine = _get_rbac_engine()
     tokens = engine.list_disposable_tokens(org_id=target_org, active_only=active_only)
     return {"org_id": target_org, "count": len(tokens), "tokens": tokens}
@@ -721,7 +788,9 @@ async def end_role_view_endpoint(override_id: str, request: Request):
         user_id=ident["user_id"],
     )
     if not ok:
-        raise HTTPException(status_code=404, detail="Override not found or already ended")
+        raise HTTPException(
+            status_code=404, detail="Override not found or already ended"
+        )
     return {"status": "ended", "override_id": override_id}
 
 
@@ -730,12 +799,6 @@ async def end_role_view_endpoint(override_id: str, request: Request):
 # Short-lived access token (2h) + long-lived refresh token (7d).
 # Audit-logged via AuditLogger on every attempt (success or failure).
 # ---------------------------------------------------------------------------
-
-import secrets as _secrets
-import time as _time
-from core.audit_logger import AuditLogger as _AuditLogger, AuditEvent as _AuditEvent, create_audit_logger as _create_audit_logger
-from core.user_db import UserDB as _UserDB
-from core.user_models import UserStatus as _UserStatus
 
 _auth_audit: _AuditLogger = _create_audit_logger()
 _user_db = _UserDB()
@@ -778,10 +841,11 @@ def _get_login_jwt_secret() -> str:
     # Sign with the key auth_deps VERIFIES with. Using a locally-generated
     # ephemeral value here is what produced a 200 login whose token every
     # endpoint then rejected.
-    from apps.api.auth_deps import _JWT_SECRET as _VERIFIER_SECRET
+    from apps.api.auth_deps import _load_jwt_secret
 
-    if _VERIFIER_SECRET:
-        return _VERIFIER_SECRET
+    secret = _load_jwt_secret()
+    if secret:
+        return secret
     raise HTTPException(
         status_code=503,
         detail="FIXOPS_JWT_SECRET is too short (minimum 32 chars) — JWT auth not configured.",
@@ -794,7 +858,9 @@ def _check_login_rate_limit(email: str) -> None:
     _login_failures[email] = attempts
     if len(attempts) >= _MAX_LOGIN_ATTEMPTS:
         remaining = int(_LOCKOUT_SECONDS - (now - attempts[0]))
-        raise HTTPException(status_code=429, detail=f"Too many login attempts. Retry in {remaining}s.")
+        raise HTTPException(
+            status_code=429, detail=f"Too many login attempts. Retry in {remaining}s."
+        )
 
 
 def _record_login_failure(email: str) -> None:
@@ -822,7 +888,8 @@ class LoginRequestBody(BaseModel):
     # min_length=1 intentional on login: we return generic 401 for bad creds
     # (enforcement is on the DB lookup, not the field length — avoids enumeration
     # where attacker can infer "short password = no such user" from 422 vs 401)
-    password: str = Field(..., min_length=1, max_length=1024)
+    password: str = Field(..., min_length=1, max_length=1024, repr=False)
+    new_password: Optional[str] = Field(None, repr=False)
 
 
 class AuthUserBody(BaseModel):
@@ -870,14 +937,14 @@ class RefreshResponseBody(BaseModel):
     "/login",
     response_model=LoginResponseBody,
     status_code=200,
-    summary="Email+password login — returns short-lived JWT access token + refresh token",
+    summary="Sign in with an email address or a provisioned local username",
 )
 async def auth_login(body: LoginRequestBody, request: Request) -> LoginResponseBody:
     """Commercial-grade login endpoint.
 
     - IP-level rate limit (10/min per IP via endpoint_rate_limit).
     - Per-email lockout after 5 failed attempts (15-min window).
-    - Email format validated before touching the DB (avoids wasted DB lookups).
+    - Only the explicitly provisioned local administrator can use a non-email name.
     - Returns GENERIC 401 regardless of whether email exists (prevents enumeration).
     - Validates against UserDB (bcrypt).
     - Returns HS256 access token (2h) + refresh token (7d).
@@ -893,39 +960,54 @@ async def auth_login(body: LoginRequestBody, request: Request) -> LoginResponseB
     # vs the credentials being wrong — both paths must return indistinguishable responses
     # to prevent user enumeration through different HTTP status codes.
     email_stripped = body.email.strip()
-    if not email_stripped or not _EMAIL_RE.match(email_stripped):
+    if email_stripped != "admin" and not _EMAIL_RE.match(email_stripped):
         _logger.warning("Login attempt with malformed email from %s", client_ip)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     _check_login_rate_limit(email_stripped)
 
     user = _user_db.get_user_by_email(email_stripped)
-    if not user or not _user_db.verify_password(body.password, user.password_hash):
+    password = body.password
+    if email_stripped == "admin":
+        if user is None and activate(_user_db, request, password, body.new_password):
+            user = _user_db.get_user_by_email(email_stripped)
+            password = body.new_password
+        elif body.new_password is not None or password == "admin":
+            user = None
+        if user and (not provisioned(_user_db, user.id) or len(password.encode()) > 72):
+            user = None
+    elif body.new_password is not None:
+        raise HTTPException(status_code=400, detail="Use the password change workflow.")
+    if not user or not _user_db.verify_password(password, user.password_hash):
         _record_login_failure(email_stripped)
-        _auth_audit.log(_AuditEvent(
-            actor_id=email_stripped,
-            actor_role="unknown",
-            action="auth.login.failure",
-            resource_type="session",
-            resource_id="",
-            org_id=getattr(user, "org_id", "default") if user else "default",
-            result="failure",
-            details={"ip": client_ip, "reason": "invalid_credentials"},
-        ))
+        _auth_audit.log(
+            _AuditEvent(
+                actor_id=email_stripped,
+                actor_role="unknown",
+                action="auth.login.failure",
+                resource_type="session",
+                resource_id="",
+                org_id=getattr(user, "org_id", "default") if user else "default",
+                result="failure",
+                details={"ip": client_ip, "reason": "invalid_credentials"},
+            )
+        )
         _logger.warning("Failed login for %s from %s", email_stripped, client_ip)
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     if user.status != _UserStatus.ACTIVE:
-        _auth_audit.log(_AuditEvent(
-            actor_id=email_stripped,
-            actor_role=user.role.value,
-            action="auth.login.failure",
-            resource_type="session",
-            resource_id="",
-            org_id=getattr(user, "org_id", "default"),
-            result="failure",
-            details={"ip": client_ip, "reason": "account_inactive"},
-        ))
+        _auth_audit.log(
+            _AuditEvent(
+                actor_id=email_stripped,
+                actor_role=user.role.value,
+                action="auth.login.failure",
+                resource_type="session",
+                resource_id="",
+                org_id=getattr(user, "org_id", "default"),
+                result="failure",
+                details={"ip": client_ip, "reason": "account_inactive"},
+            )
+        )
         raise HTTPException(status_code=403, detail="Account is not active")
 
     _clear_login_failures(email_stripped)
@@ -938,30 +1020,40 @@ async def auth_login(body: LoginRequestBody, request: Request) -> LoginResponseB
         "org_id": org_id,
         "scopes": {
             "admin": ["admin:all"],
-            "security_analyst": ["read:findings", "write:findings", "read:sbom", "read:evidence"],
+            "security_analyst": [
+                "read:findings",
+                "write:findings",
+                "read:sbom",
+                "read:evidence",
+            ],
             "developer": ["read:findings", "read:sbom"],
             "viewer": ["read:findings", "read:sbom"],
         }.get(user.role.value, ["read:findings"]),
         "token_type": "access",
     }
     access_token = _mint_token(token_claims, _ACCESS_TOKEN_TTL_SECONDS)
-    refresh_token = _mint_token({
-        "sub": user.id,
-        "email": user.email,
-        "org_id": org_id,
-        "token_type": "refresh",
-    }, _REFRESH_TOKEN_TTL_SECONDS)
+    refresh_token = _mint_token(
+        {
+            "sub": user.id,
+            "email": user.email,
+            "org_id": org_id,
+            "token_type": "refresh",
+        },
+        _REFRESH_TOKEN_TTL_SECONDS,
+    )
 
-    _auth_audit.log(_AuditEvent(
-        actor_id=user.id,
-        actor_role=user.role.value,
-        action="auth.login.success",
-        resource_type="session",
-        resource_id="",
-        org_id=org_id,
-        result="success",
-        details={"ip": client_ip, "email": user.email},
-    ))
+    _auth_audit.log(
+        _AuditEvent(
+            actor_id=user.id,
+            actor_role=user.role.value,
+            action="auth.login.success",
+            resource_type="session",
+            resource_id="",
+            org_id=org_id,
+            result="success",
+            details={"ip": client_ip, "email": user.email},
+        )
+    )
     _logger.info("Successful login user=%s org=%s ip=%s", user.id, org_id, client_ip)
 
     return LoginResponseBody(
@@ -1046,12 +1138,9 @@ async def whoami(
     )
 
 
-
 # ---------------------------------------------------------------------------
 # Email verification — signup + verify-email
 # ---------------------------------------------------------------------------
-
-import re as _re
 
 _EMAIL_RE = _re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _ev_db = None  # lazy singleton
@@ -1061,21 +1150,23 @@ def _get_ev_db():
     global _ev_db
     if _ev_db is None:
         from core.email_verification_db import EmailVerificationDB
+
         _ev_db = EmailVerificationDB()
     return _ev_db
 
 
 def _send_verification_email(to_email: str, token: str, base_url: str) -> None:
     """Fire-and-forget SMTP send — graceful no-op when FIXOPS_SMTP_HOST unset."""
-    import asyncio
-    import os
     smtp_host = os.getenv("FIXOPS_SMTP_HOST", "")
     if not smtp_host:
-        _logger.info("Verification email skipped (SMTP not configured) for %s", to_email)
+        _logger.info(
+            "Verification email skipped (SMTP not configured) for %s", to_email
+        )
         return
     try:
         import smtplib
         from email.mime.text import MIMEText
+
         smtp_port = int(os.getenv("FIXOPS_SMTP_PORT", "587"))
         smtp_user = os.getenv("FIXOPS_SMTP_USER", "")
         smtp_pass = os.getenv("FIXOPS_SMTP_PASS", "")
@@ -1103,6 +1194,7 @@ def _send_verification_email(to_email: str, token: str, base_url: str) -> None:
 # Minimum password length enforced at the field level on signup and reset.
 # 12 chars is the NIST SP 800-63B recommended minimum for user-chosen passwords.
 _PASSWORD_MIN_LENGTH = 12
+
 
 class SignupRequestBody(BaseModel):
     email: str = Field(..., min_length=1, max_length=255)
@@ -1147,6 +1239,7 @@ def _mint_signup_api_key(user_id: str, email: str, org_id: str) -> tuple:
     """
     try:
         from core.key_manager import KeyManager as _KeyManager
+
         km = _KeyManager()
         record, plaintext = km.create_key(
             user_id=user_id,
@@ -1209,7 +1302,10 @@ async def auth_signup(body: SignupRequestBody, request: Request) -> SignupRespon
     if _user_db.get_user_by_email(body.email.strip()):
         raise HTTPException(status_code=409, detail="Email already registered")
 
-    from core.user_models import User as _User, UserRole as _UserRole, UserStatus as _UserStatusSignup
+    from core.user_models import User as _User
+    from core.user_models import UserRole as _UserRole
+    from core.user_models import UserStatus as _UserStatusSignup
+
     new_user = _User(
         id="",
         email=body.email,
@@ -1250,7 +1346,10 @@ async def auth_signup(body: SignupRequestBody, request: Request) -> SignupRespon
     _send_verification_email(to_email=created.email, token=token, base_url=base_url)
     _logger.info(
         "Signup: user_id=%s email=%s org_id=%s api_key_id=%s",
-        created.id, created.email, org_id, key_record.id,
+        created.id,
+        created.email,
+        org_id,
+        key_record.id,
     )
     return SignupResponseBody(
         user_id=created.id,
@@ -1287,8 +1386,12 @@ async def verify_email(token: str) -> VerifyEmailResponse:
         raise HTTPException(status_code=400, detail="Invalid token")
     result = _get_ev_db().consume_token(token)
     if not result:
-        raise HTTPException(status_code=400, detail="Token invalid, expired, or already used")
-    _logger.info("Email verified: user_id=%s email=%s", result["user_id"], result["email"])
+        raise HTTPException(
+            status_code=400, detail="Token invalid, expired, or already used"
+        )
+    _logger.info(
+        "Email verified: user_id=%s email=%s", result["user_id"], result["email"]
+    )
     return VerifyEmailResponse(
         user_id=result["user_id"],
         email=result["email"],
@@ -1302,7 +1405,9 @@ async def verify_email(token: str) -> VerifyEmailResponse:
     status_code=200,
     summary="Exchange a valid refresh token for a new short-lived access token",
 )
-async def auth_refresh(body: RefreshRequestBody, request: Request) -> RefreshResponseBody:
+async def auth_refresh(
+    body: RefreshRequestBody, request: Request
+) -> RefreshResponseBody:
     """Refresh token endpoint.
 
     Validates the refresh token (HS256, FIXOPS_JWT_SECRET), checks token_type==refresh,
@@ -1339,16 +1444,18 @@ async def auth_refresh(body: RefreshRequestBody, request: Request) -> RefreshRes
     # Re-validate user still active
     user = _user_db.get_user_by_email(email) if email else None
     if not user or user.status != _UserStatus.ACTIVE:
-        _auth_audit.log(_AuditEvent(
-            actor_id=sub or email,
-            actor_role="unknown",
-            action="auth.refresh.failure",
-            resource_type="session",
-            resource_id="",
-            org_id=org_id,
-            result="failure",
-            details={"ip": client_ip, "reason": "user_not_active_or_missing"},
-        ))
+        _auth_audit.log(
+            _AuditEvent(
+                actor_id=sub or email,
+                actor_role="unknown",
+                action="auth.refresh.failure",
+                resource_type="session",
+                resource_id="",
+                org_id=org_id,
+                result="failure",
+                details={"ip": client_ip, "reason": "user_not_active_or_missing"},
+            )
+        )
         raise HTTPException(status_code=401, detail="User no longer active")
 
     token_claims = {
@@ -1358,7 +1465,12 @@ async def auth_refresh(body: RefreshRequestBody, request: Request) -> RefreshRes
         "org_id": org_id,
         "scopes": {
             "admin": ["admin:all"],
-            "security_analyst": ["read:findings", "write:findings", "read:sbom", "read:evidence"],
+            "security_analyst": [
+                "read:findings",
+                "write:findings",
+                "read:sbom",
+                "read:evidence",
+            ],
             "developer": ["read:findings", "read:sbom"],
             "viewer": ["read:findings", "read:sbom"],
         }.get(user.role.value, ["read:findings"]),
@@ -1366,16 +1478,18 @@ async def auth_refresh(body: RefreshRequestBody, request: Request) -> RefreshRes
     }
     access_token = _mint_token(token_claims, _ACCESS_TOKEN_TTL_SECONDS)
 
-    _auth_audit.log(_AuditEvent(
-        actor_id=sub,
-        actor_role=user.role.value,
-        action="auth.refresh.success",
-        resource_type="session",
-        resource_id="",
-        org_id=org_id,
-        result="success",
-        details={"ip": client_ip, "email": email},
-    ))
+    _auth_audit.log(
+        _AuditEvent(
+            actor_id=sub,
+            actor_role=user.role.value,
+            action="auth.refresh.success",
+            resource_type="session",
+            resource_id="",
+            org_id=org_id,
+            result="success",
+            details={"ip": client_ip, "email": email},
+        )
+    )
 
     return RefreshResponseBody(
         access_token=access_token,
@@ -1400,6 +1514,7 @@ def _get_pr_db():
     global _pr_db
     if _pr_db is None:
         from core.password_reset_db import PasswordResetDB
+
         _pr_db = PasswordResetDB()
     return _pr_db
 
@@ -1408,11 +1523,14 @@ def _send_password_reset_email(to_email: str, token: str, base_url: str) -> None
     """Fire-and-forget SMTP send — graceful no-op when FIXOPS_SMTP_HOST unset."""
     smtp_host = os.getenv("FIXOPS_SMTP_HOST", "")
     if not smtp_host:
-        _logger.info("Password reset email skipped (SMTP not configured) for %s", to_email)
+        _logger.info(
+            "Password reset email skipped (SMTP not configured) for %s", to_email
+        )
         return
     try:
         import smtplib
         from email.mime.text import MIMEText
+
         smtp_port = int(os.getenv("FIXOPS_SMTP_PORT", "587"))
         smtp_user = os.getenv("FIXOPS_SMTP_USER", "")
         smtp_pass = os.getenv("FIXOPS_SMTP_PASS", "")
@@ -1460,7 +1578,9 @@ class ResetPasswordResponse(BaseModel):
     status_code=200,
     summary="Request a password reset link via email",
 )
-async def auth_forgot_password(body: ForgotPasswordRequest, request: Request) -> ForgotPasswordResponse:
+async def auth_forgot_password(
+    body: ForgotPasswordRequest, request: Request
+) -> ForgotPasswordResponse:
     """Send a password reset link to the provided email address.
 
     Always returns 200 regardless of whether the email is registered (prevents enumeration).
@@ -1482,10 +1602,14 @@ async def auth_forgot_password(body: ForgotPasswordRequest, request: Request) ->
         try:
             token = _get_pr_db().create_token(user_id=user.id, email=body.email)
             base_url = str(request.base_url).rstrip("/")
-            _send_password_reset_email(to_email=body.email, token=token, base_url=base_url)
+            _send_password_reset_email(
+                to_email=body.email, token=token, base_url=base_url
+            )
             _logger.info("Password reset token created for user_id=%s", user.id)
         except Exception as exc:
-            _logger.error("Failed to create password reset token for %s: %s", body.email, exc)
+            _logger.error(
+                "Failed to create password reset token for %s: %s", body.email, exc
+            )
             # Still return 200 — do not leak failure details
     else:
         _logger.info("Password reset requested for unknown email (no token created)")
@@ -1501,7 +1625,9 @@ async def auth_forgot_password(body: ForgotPasswordRequest, request: Request) ->
     status_code=200,
     summary="Consume a reset token and set a new password",
 )
-async def auth_reset_password(body: ResetPasswordRequest, request: Request) -> ResetPasswordResponse:
+async def auth_reset_password(
+    body: ResetPasswordRequest, request: Request
+) -> ResetPasswordResponse:
     """Consume a password reset token and persist the new bcrypt-hashed password.
 
     Returns 400 if the token is invalid, expired, or already used.
@@ -1514,7 +1640,9 @@ async def auth_reset_password(body: ResetPasswordRequest, request: Request) -> R
 
     result = _get_pr_db().consume_token(body.token)
     if not result:
-        raise HTTPException(status_code=400, detail="Token invalid, expired, or already used")
+        raise HTTPException(
+            status_code=400, detail="Token invalid, expired, or already used"
+        )
 
     user = _user_db.get_user(result["user_id"])
     if not user:
@@ -1544,12 +1672,6 @@ async def auth_reset_password(body: ResetPasswordRequest, request: Request) -> R
 # The implementation is a minimal (~80 LOC) OAuth2 Authorization-Code client
 # written with httpx — no authlib dependency required.
 # ---------------------------------------------------------------------------
-
-import hashlib as _hashlib
-import hmac as _hmac
-from urllib.parse import urlencode as _urlencode
-
-import httpx as _httpx
 
 _OAUTH_STATE_TTL = 600  # seconds — state token validity window
 _OAUTH_STATE_SECRET = (
@@ -1581,14 +1703,20 @@ _PROVIDER_CONFIG = {
 
 def _get_provider_cfg(provider: str) -> dict:
     if provider not in _PROVIDER_CONFIG:
-        raise HTTPException(status_code=400, detail=f"Unsupported provider: {provider}. Use 'google' or 'github'.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported provider: {provider}. Use 'google' or 'github'.",
+        )
     cfg = _PROVIDER_CONFIG[provider]
     client_id = os.getenv(cfg["client_id_env"], "")
     client_secret = os.getenv(cfg["client_secret_env"], "")
     if not client_id or not client_secret:
         raise HTTPException(
             status_code=503,
-            detail=f"OAuth provider '{provider}' not configured. Set {cfg['client_id_env']} and {cfg['client_secret_env']}.",
+            detail=(
+                f"OAuth provider '{provider}' not configured. "
+                f"Set {cfg['client_id_env']} and {cfg['client_secret_env']}."
+            ),
         )
     return {**cfg, "client_id": client_id, "client_secret": client_secret}
 
@@ -1604,6 +1732,7 @@ def _generate_state(provider: str) -> str:
         _hashlib.sha256,
     ).hexdigest()[:16]
     import base64 as _b64
+
     raw = f"{payload}:{sig}"
     return _b64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
@@ -1611,6 +1740,7 @@ def _generate_state(provider: str) -> str:
 def _verify_state(state: str, expected_provider: str) -> None:
     """Verify HMAC-signed state. Raises 400 on tampering or expiry."""
     import base64 as _b64
+
     try:
         padded = state + "=" * (-len(state) % 4)
         raw = _b64.urlsafe_b64decode(padded).decode()
@@ -1632,7 +1762,9 @@ def _verify_state(state: str, expected_provider: str) -> None:
         if _time.time() - ts > _OAUTH_STATE_TTL:
             raise ValueError("state expired")
     except (ValueError, Exception) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid OAuth state: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Invalid OAuth state: {exc}"
+        ) from exc
 
 
 class OAuthStartResponse(BaseModel):
@@ -1703,17 +1835,19 @@ async def oauth_start(provider: str, request: Request) -> OAuthStartResponse:
 # else skips sig check in dev mode (FIXOPS_DEV_MODE=true) with a loud warning.
 # ---------------------------------------------------------------------------
 
-import base64 as _b64
-import re as _sml_re
-import uuid as _uuid
 try:
     import defusedxml  # type: ignore[import-untyped]
+
     defusedxml.defuse_stdlib()  # patch xml.etree.ElementTree globally — mitigates XXE/billion-laughs
-    from defusedxml.ElementTree import fromstring as _xml_fromstring, ParseError as _xml_ParseError  # type: ignore[import-untyped]
+    from defusedxml.ElementTree import ParseError as _xml_ParseError
+    from defusedxml.ElementTree import (
+        fromstring as _xml_fromstring,  # type: ignore[import-untyped]
+    )
 except ImportError:  # pragma: no cover — defusedxml is in requirements.txt
-    from xml.etree.ElementTree import fromstring as _xml_fromstring, ParseError as _xml_ParseError  # type: ignore[assignment]
-import zlib as _zlib
-from urllib.parse import urlencode as _ue, quote as _quote
+    from xml.etree.ElementTree import ParseError as _xml_ParseError
+    from xml.etree.ElementTree import (
+        fromstring as _xml_fromstring,  # type: ignore[assignment]
+    )
 
 _SAML_NS = {
     "saml": "urn:oasis:names:tc:SAML:2.0:assertion",
@@ -1727,7 +1861,10 @@ _SAML_IDP_RE = _sml_re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 def _saml_idp_cfg(idp_name: str) -> dict:
     """Load IdP config from env. Raises 400/503 on bad/missing config."""
     if not _SAML_IDP_RE.match(idp_name):
-        raise HTTPException(status_code=400, detail="idp_name must be alphanumeric/dash/underscore (max 64)")
+        raise HTTPException(
+            status_code=400,
+            detail="idp_name must be alphanumeric/dash/underscore (max 64)",
+        )
     prefix = f"FIXOPS_SAML_IDP_{idp_name.upper()}"
     entity_id = os.getenv(f"{prefix}_ENTITY_ID", "").strip()
     sso_url = os.getenv(f"{prefix}_SSO_URL", "").strip()
@@ -1753,10 +1890,10 @@ def _build_authn_request(sp_entity_id: str, idp_sso_url: str, acs_url: str) -> s
         f' Destination="{idp_sso_url}"'
         f' AssertionConsumerServiceURL="{acs_url}"'
         f' ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST">'
-        f'<saml:Issuer>{sp_entity_id}</saml:Issuer>'
+        f"<saml:Issuer>{sp_entity_id}</saml:Issuer>"
         f'<samlp:NameIDPolicy Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress"'
         f' AllowCreate="true"/>'
-        f'</samlp:AuthnRequest>'
+        f"</samlp:AuthnRequest>"
     )
     deflated = _zlib.compress(xml.encode("utf-8"), 9)[2:-4]  # raw deflate (level 9)
     return _b64.b64encode(deflated).decode("ascii")
@@ -1767,22 +1904,26 @@ def _parse_saml_response(saml_response_b64: str) -> dict:
     try:
         xml_bytes = _b64.b64decode(saml_response_b64)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid SAMLResponse encoding: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Invalid SAMLResponse encoding: {exc}"
+        ) from exc
 
     try:
-        root = _xml_fromstring(xml_bytes)  # nosec B314 — _xml_fromstring is defusedxml.ElementTree.fromstring; defuse_stdlib() also called at import
+        root = _xml_fromstring(xml_bytes)  # nosec B314 - uses defusedxml
     except _xml_ParseError as exc:
-        raise HTTPException(status_code=400, detail=f"Malformed SAMLResponse XML: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Malformed SAMLResponse XML: {exc}"
+        ) from exc
 
     # Validate top-level element is a SAML Response
     expected_tag = "{urn:oasis:names:tc:SAML:2.0:protocol}Response"
     if root.tag != expected_tag:
-        raise HTTPException(status_code=400, detail=f"Not a SAMLResponse (got {root.tag})")
+        raise HTTPException(
+            status_code=400, detail=f"Not a SAMLResponse (got {root.tag})"
+        )
 
     # Check status code
-    status_code_el = root.find(
-        ".//{urn:oasis:names:tc:SAML:2.0:protocol}StatusCode"
-    )
+    status_code_el = root.find(".//{urn:oasis:names:tc:SAML:2.0:protocol}StatusCode")
     if status_code_el is not None:
         val = status_code_el.get("Value", "")
         if "Success" not in val:
@@ -1800,14 +1941,19 @@ def _parse_saml_response(saml_response_b64: str) -> dict:
         attr_name = attr_el.get("Name", "")
         values = [
             v.text or ""
-            for v in attr_el.iter("{urn:oasis:names:tc:SAML:2.0:assertion}AttributeValue")
+            for v in attr_el.iter(
+                "{urn:oasis:names:tc:SAML:2.0:assertion}AttributeValue"
+            )
         ]
         if values:
             attrs[attr_name] = values[0] if len(values) == 1 else values
 
-    email = attrs.get("email") or attrs.get("EmailAddress") or attrs.get(
-        "urn:oid:1.2.840.113549.1.9.1"
-    ) or name_id
+    email = (
+        attrs.get("email")
+        or attrs.get("EmailAddress")
+        or attrs.get("urn:oid:1.2.840.113549.1.9.1")
+        or name_id
+    )
     # Normalise to string
     if isinstance(email, list):
         email = email[0] if email else name_id
@@ -1819,7 +1965,9 @@ def _verify_saml_signature(xml_bytes: bytes, x509_cert_pem: str) -> None:
     """Verify XML-DSig signature when cryptography + lxml available; warn in dev mode."""
     if not x509_cert_pem:
         if _is_dev_mode_enabled():
-            _logger.warning("SAML: no X509 cert configured — skipping signature verification (dev mode)")
+            _logger.warning(
+                "SAML: no X509 cert configured — skipping signature verification (dev mode)"
+            )
             return
         raise HTTPException(
             status_code=503,
@@ -1827,24 +1975,26 @@ def _verify_saml_signature(xml_bytes: bytes, x509_cert_pem: str) -> None:
         )
     try:
         from cryptography import x509 as _cx509
-        from cryptography.hazmat.primitives import hashes as _hashes, serialization as _serial
-        from cryptography.hazmat.primitives.asymmetric import padding as _pad
-        from cryptography.exceptions import InvalidSignature as _InvSig
 
         # Parse cert (strip PEM headers if present)
-        cert_b64 = x509_cert_pem.replace("-----BEGIN CERTIFICATE-----", "").replace(
-            "-----END CERTIFICATE-----", ""
-        ).replace("\n", "").replace(" ", "")
+        cert_b64 = (
+            x509_cert_pem.replace("-----BEGIN CERTIFICATE-----", "")
+            .replace("-----END CERTIFICATE-----", "")
+            .replace("\n", "")
+            .replace(" ", "")
+        )
         cert_der = _b64.b64decode(cert_b64)
         cert = _cx509.load_der_x509_certificate(cert_der)
-        pub_key = cert.public_key()
+        cert.public_key()
 
         # Parse the XML to find the SignatureValue
-        root = _xml_fromstring(xml_bytes)  # nosec B314 — defusedxml.ElementTree.fromstring; defuse_stdlib() called at import
+        root = _xml_fromstring(xml_bytes)  # nosec B314 - uses defusedxml
         sig_val_el = root.find(".//{http://www.w3.org/2000/09/xmldsig#}SignatureValue")
         if sig_val_el is None:
             if _is_dev_mode_enabled():
-                _logger.warning("SAML: no Signature element found — skipping check (dev mode)")
+                _logger.warning(
+                    "SAML: no Signature element found — skipping check (dev mode)"
+                )
                 return
             raise HTTPException(status_code=401, detail="SAMLResponse is not signed")
         # NOTE: full C14N + XML-DSig canonical verification requires lxml/signxml.
@@ -1852,6 +2002,7 @@ def _verify_saml_signature(xml_bytes: bytes, x509_cert_pem: str) -> None:
         # cert is parseable. Full verification is delegated to signxml when available.
         try:
             import signxml  # type: ignore
+
             verifier = signxml.XMLVerifier()
             verifier.verify(xml_bytes, x509_cert=cert)
         except ImportError:
@@ -1860,12 +2011,16 @@ def _verify_saml_signature(xml_bytes: bytes, x509_cert_pem: str) -> None:
                 "C14N verification skipped. Install signxml for production use."
             )
         except Exception as exc:
-            raise HTTPException(status_code=401, detail=f"SAML signature invalid: {exc}") from exc
+            raise HTTPException(
+                status_code=401, detail=f"SAML signature invalid: {exc}"
+            ) from exc
     except HTTPException:
         raise
     except ImportError:
         if _is_dev_mode_enabled():
-            _logger.warning("SAML: cryptography not available — skipping sig check (dev mode)")
+            _logger.warning(
+                "SAML: cryptography not available — skipping sig check (dev mode)"
+            )
             return
         raise HTTPException(
             status_code=503,
@@ -1875,6 +2030,7 @@ def _verify_saml_signature(xml_bytes: bytes, x509_cert_pem: str) -> None:
 
 class SAMLInitiateResponse(BaseModel):
     """Response from SAML initiation — caller redirects user to redirect_url."""
+
     redirect_url: str
     idp_name: str
     request_id: str
@@ -1882,6 +2038,7 @@ class SAMLInitiateResponse(BaseModel):
 
 class SAMLCallbackResponse(BaseModel):
     """Response from SAML callback — standard JWT pair."""
+
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
@@ -1909,15 +2066,19 @@ async def saml_initiate(idp_name: str, request: Request) -> SAMLInitiateResponse
     cfg = _saml_idp_cfg(idp_name)
     base = str(request.base_url).rstrip("/")
     acs_url = f"{base}/api/v1/auth/saml/{idp_name}/callback"
-    sp_entity_id = os.getenv("FIXOPS_SAML_SP_ENTITY_ID", f"{base}/api/v1/auth/saml/metadata")
+    sp_entity_id = os.getenv(
+        "FIXOPS_SAML_SP_ENTITY_ID", f"{base}/api/v1/auth/saml/metadata"
+    )
 
     saml_request = _build_authn_request(sp_entity_id, cfg["sso_url"], acs_url)
     request_id = "_" + _uuid.uuid4().hex
 
-    params = _ue({
-        "SAMLRequest": saml_request,
-        "RelayState": _quote(acs_url, safe=""),
-    })
+    params = _ue(
+        {
+            "SAMLRequest": saml_request,
+            "RelayState": _quote(acs_url, safe=""),
+        }
+    )
     redirect_url = f"{cfg['sso_url']}?{params}"
 
     _logger.info("SAML initiation: idp=%s acs=%s", idp_name, acs_url)
@@ -1962,7 +2123,9 @@ async def saml_callback(
     try:
         xml_bytes = _b64.b64decode(SAMLResponse)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid SAMLResponse base64: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Invalid SAMLResponse base64: {exc}"
+        ) from exc
 
     # Signature verification (skipped in dev mode if cert not configured)
     _verify_saml_signature(xml_bytes, cfg["x509_cert"])
@@ -1972,12 +2135,17 @@ async def saml_callback(
     email: str = parsed["email"]
 
     if not email or "@" not in email:
-        raise HTTPException(status_code=400, detail=f"SAMLResponse NameID is not a valid email: {email!r}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"SAMLResponse NameID is not a valid email: {email!r}",
+        )
 
     # Find or create user
     user = _user_db.get_user_by_email(email)
     if user is None:
-        from core.user_models import UserRole as _UR, UserStatus as _US
+        from core.user_models import UserRole as _UR
+        from core.user_models import UserStatus as _US
+
         display_name = (
             parsed["attrs"].get("displayName")
             or parsed["attrs"].get("cn")
@@ -1987,6 +2155,7 @@ async def saml_callback(
             display_name = display_name[0]
         try:
             from core.user_models import User as _UserModel
+
             _parts = str(display_name).split(" ", 1)
             _new_user = _UserModel(
                 id="",
@@ -2000,24 +2169,41 @@ async def saml_callback(
             user = _user_db.create_user(_new_user)
         except Exception as exc:
             _logger.error("SAML user auto-provision failed for %s: %s", email, exc)
-            raise HTTPException(status_code=500, detail="User provisioning failed") from exc
+            raise HTTPException(
+                status_code=500, detail="User provisioning failed"
+            ) from exc
 
     from core.user_models import UserStatus as _USCheck
+
     if getattr(user, "status", None) is not None and user.status != _USCheck.ACTIVE:
         raise HTTPException(status_code=403, detail="Account is not active")
 
     org_id = getattr(user, "org_id", "default") or "default"
-    role_value = getattr(user.role, "value", "viewer") if hasattr(user, "role") else "viewer"
+    role_value = (
+        getattr(user.role, "value", "viewer") if hasattr(user, "role") else "viewer"
+    )
     scopes = {
         "admin": ["admin:all"],
-        "security_analyst": ["read:findings", "write:findings", "read:sbom", "read:evidence"],
+        "security_analyst": [
+            "read:findings",
+            "write:findings",
+            "read:sbom",
+            "read:evidence",
+        ],
         "developer": ["read:findings", "read:sbom"],
         "viewer": ["read:findings", "read:sbom"],
     }.get(role_value, ["read:findings"])
 
     access_token = _mint_token(
-        {"sub": user.id, "email": email, "role": role_value, "org_id": org_id,
-         "scopes": scopes, "token_type": "access", "sso_provider": f"saml:{idp_name}"},
+        {
+            "sub": user.id,
+            "email": email,
+            "role": role_value,
+            "org_id": org_id,
+            "scopes": scopes,
+            "token_type": "access",
+            "sso_provider": f"saml:{idp_name}",
+        },
         _ACCESS_TOKEN_TTL_SECONDS,
     )
     refresh_token = _mint_token(
@@ -2073,13 +2259,17 @@ async def oauth_callback(
     headers = {"Accept": "application/json"}
     try:
         async with _httpx.AsyncClient(timeout=10.0) as client:
-            token_resp = await client.post(cfg["token_url"], data=token_params, headers=headers)
+            token_resp = await client.post(
+                cfg["token_url"], data=token_params, headers=headers
+            )
             token_resp.raise_for_status()
             token_data = token_resp.json()
 
             provider_access_token = token_data.get("access_token", "")
             if not provider_access_token:
-                raise HTTPException(status_code=502, detail="Provider did not return access_token")
+                raise HTTPException(
+                    status_code=502, detail="Provider did not return access_token"
+                )
 
             # --- Step 2: Fetch user profile ----------------------------------
             userinfo_headers = {
@@ -2094,10 +2284,14 @@ async def oauth_callback(
 
     except _httpx.HTTPStatusError as exc:
         _logger.error("OAuth %s HTTP error: %s", provider, exc)
-        raise HTTPException(status_code=502, detail=f"OAuth provider error: {exc.response.status_code}") from exc
+        raise HTTPException(
+            status_code=502, detail=f"OAuth provider error: {exc.response.status_code}"
+        ) from exc
     except _httpx.RequestError as exc:
         _logger.error("OAuth %s network error: %s", provider, exc)
-        raise HTTPException(status_code=502, detail="OAuth provider unreachable") from exc
+        raise HTTPException(
+            status_code=502, detail="OAuth provider unreachable"
+        ) from exc
 
     # Extract email — GitHub may require a separate /user/emails call when email is private
     email: str = userinfo.get("email") or ""
@@ -2112,7 +2306,11 @@ async def oauth_callback(
                 if emails_resp.status_code == 200:
                     emails_data = emails_resp.json()
                     primary = next(
-                        (e["email"] for e in emails_data if e.get("primary") and e.get("verified")),
+                        (
+                            e["email"]
+                            for e in emails_data
+                            if e.get("primary") and e.get("verified")
+                        ),
                         None,
                     )
                     email = primary or ""
@@ -2120,19 +2318,21 @@ async def oauth_callback(
             pass  # non-fatal — fall through to error below
 
     if not email:
-        raise HTTPException(status_code=400, detail="Could not retrieve email from OAuth provider")
+        raise HTTPException(
+            status_code=400, detail="Could not retrieve email from OAuth provider"
+        )
 
     display_name: str = (
-        userinfo.get("name")
-        or userinfo.get("login")
-        or email.split("@")[0]
+        userinfo.get("name") or userinfo.get("login") or email.split("@")[0]
     )
 
     # --- Step 3: Find or create ALDECI user ----------------------------------
     user = _user_db.get_user_by_email(email)
     if user is None:
         # Auto-provision with viewer role; admin can promote later
-        from core.user_models import UserRole, UserStatus as _US2
+        from core.user_models import UserRole
+        from core.user_models import UserStatus as _US2
+
         try:
             user = _user_db.create_user(
                 email=email,
@@ -2144,19 +2344,29 @@ async def oauth_callback(
             )
         except Exception as exc:
             _logger.error("OAuth user auto-provision failed for %s: %s", email, exc)
-            raise HTTPException(status_code=500, detail="User provisioning failed") from exc
+            raise HTTPException(
+                status_code=500, detail="User provisioning failed"
+            ) from exc
 
     if getattr(user, "status", None) is not None:
         from core.user_models import UserStatus as _US3
+
         if user.status != _US3.ACTIVE:
             raise HTTPException(status_code=403, detail="Account is not active")
 
     org_id = getattr(user, "org_id", "default") or "default"
-    role_value = getattr(user.role, "value", "viewer") if hasattr(user, "role") else "viewer"
+    role_value = (
+        getattr(user.role, "value", "viewer") if hasattr(user, "role") else "viewer"
+    )
 
     _ROLE_SCOPES = {
         "admin": ["admin:all"],
-        "security_analyst": ["read:findings", "write:findings", "read:sbom", "read:evidence"],
+        "security_analyst": [
+            "read:findings",
+            "write:findings",
+            "read:sbom",
+            "read:evidence",
+        ],
         "developer": ["read:findings", "read:sbom"],
         "viewer": ["read:findings", "read:sbom"],
     }
@@ -2176,7 +2386,9 @@ async def oauth_callback(
         _REFRESH_TOKEN_TTL_SECONDS,
     )
 
-    _logger.info("OAuth login success provider=%s user=%s org=%s", provider, user.id, org_id)
+    _logger.info(
+        "OAuth login success provider=%s user=%s org=%s", provider, user.id, org_id
+    )
 
     return OAuthTokenResponse(
         access_token=access_token,

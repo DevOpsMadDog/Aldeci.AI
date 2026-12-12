@@ -44,6 +44,7 @@ def _emit_event(event_type: str, payload: dict) -> None:
         try:
             import asyncio as _aio
             import inspect as _insp
+
             if _insp.iscoroutine(result):
                 try:
                     loop = _aio.get_running_loop()
@@ -62,11 +63,11 @@ except Exception:  # noqa: BLE001
     pass
 
 
-import logging
-import re
-import time
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+import logging  # noqa: E402
+import re  # noqa: E402
+import time  # noqa: E402
+from dataclasses import dataclass, field  # noqa: E402
+from typing import Any, Dict, List, Optional  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +78,20 @@ logger = logging.getLogger(__name__)
 # continue to short-circuit to the regex implementation that already shipped.
 # ---------------------------------------------------------------------------
 try:  # optional dependency; referenced only in the disabled _HAS_LLM_GUARD branches
-    from llm_guard.input_scanners import PromptInjection, Secrets, InvisibleText, TokenLimit
+    from llm_guard import scan_output as _lg_scan_output
+    from llm_guard import scan_prompt as _lg_scan_prompt
+    from llm_guard.input_scanners import (
+        InvisibleText,
+        PromptInjection,
+        Secrets,
+        TokenLimit,
+    )
     from llm_guard.input_scanners import Toxicity as InputToxicity
-    from llm_guard.output_scanners import Sensitive, Bias
+    from llm_guard.output_scanners import Bias, Sensitive
     from llm_guard.output_scanners import Toxicity as OutputToxicity
-    from llm_guard import scan_prompt as _lg_scan_prompt, scan_output as _lg_scan_output
-except Exception:  # air-gapped / retired — names exist so dead branches resolve; flag stays False
+except (
+    Exception
+):  # air-gapped / retired — names exist so dead branches resolve; flag stays False
     PromptInjection = Secrets = InvisibleText = TokenLimit = InputToxicity = None  # type: ignore[assignment,misc]
     Sensitive = Bias = OutputToxicity = _lg_scan_prompt = _lg_scan_output = None  # type: ignore[assignment,misc]
 
@@ -103,14 +112,27 @@ _INJECTION_PATTERNS = [
 ]
 
 _SECRET_PATTERNS = [
-    re.compile(r"(?:api[_-]?key|apikey)\s*[:=]\s*\S{8,}", re.IGNORECASE),
+    # Labelled secrets: "api_key=", "api-key:", "API key: ..."
+    re.compile(
+        r"(?:api[ _-]?key|apikey|access[ _-]?key)\s*[:=]\s*\S{8,}", re.IGNORECASE
+    ),
     re.compile(r"(?:password|passwd|pwd)\s*[:=]\s*\S{4,}", re.IGNORECASE),
-    re.compile(r"(?:secret|token)\s*[:=]\s*\S{8,}", re.IGNORECASE),
+    re.compile(r"(?:client[ _-]?secret|secret|token)\s*[:=]\s*\S{8,}", re.IGNORECASE),
     re.compile(r"(?:aws_?access_?key_?id)\s*[:=]\s*\S{16,}", re.IGNORECASE),
     re.compile(r"(?:aws_?secret_?access_?key)\s*[:=]\s*\S{16,}", re.IGNORECASE),
-    re.compile(r"-----BEGIN\s+(RSA\s+)?PRIVATE\s+KEY-----", re.IGNORECASE),
-    re.compile(r"ghp_[A-Za-z0-9_]{36,}", re.IGNORECASE),
-    re.compile(r"sk-[A-Za-z0-9]{32,}", re.IGNORECASE),
+    re.compile(
+        r"-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|ENCRYPTED\s+)?PRIVATE\s+KEY-----",
+        re.IGNORECASE,
+    ),
+    # Self-identifying token formats, caught even without a label.
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{40,}\b"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
 ]
 
 _INVISIBLE_CHARS = re.compile(
@@ -200,9 +222,7 @@ class LLMGuardService:
         if self._config["invisible_text"]:
             self._input_scanners.append(InvisibleText())
         if self._config["max_tokens"]:
-            self._input_scanners.append(
-                TokenLimit(limit=self._config["max_tokens"])
-            )
+            self._input_scanners.append(TokenLimit(limit=self._config["max_tokens"]))
 
         # Output scanners
         if self._config["output_sensitive"]:
@@ -231,14 +251,15 @@ class LLMGuardService:
         result.scan_time_ms = (time.perf_counter() - start) * 1000
         if result.blocked:
             self._stats["prompts_blocked"] += 1
-            logger.warning(
-                "Prompt blocked by LLMGuardService: %s", result.issues
+            logger.warning("Prompt blocked by LLMGuardService: %s", result.issues)
+            _emit_event(
+                "llm_guard_service.prompt_blocked",
+                {
+                    "issues": list(result.issues),
+                    "method": result.method,
+                    "scan_time_ms": result.scan_time_ms,
+                },
             )
-            _emit_event("llm_guard_service.prompt_blocked", {
-                "issues": list(result.issues),
-                "method": result.method,
-                "scan_time_ms": result.scan_time_ms,
-            })
         return result
 
     # ------------------------------------------------------------------
@@ -260,14 +281,15 @@ class LLMGuardService:
         result.scan_time_ms = (time.perf_counter() - start) * 1000
         if result.blocked:
             self._stats["outputs_blocked"] += 1
-            logger.warning(
-                "Output blocked by LLMGuardService: %s", result.issues
+            logger.warning("Output blocked by LLMGuardService: %s", result.issues)
+            _emit_event(
+                "llm_guard_service.output_blocked",
+                {
+                    "issues": list(result.issues),
+                    "method": result.method,
+                    "scan_time_ms": result.scan_time_ms,
+                },
             )
-            _emit_event("llm_guard_service.output_blocked", {
-                "issues": list(result.issues),
-                "method": result.method,
-                "scan_time_ms": result.scan_time_ms,
-            })
         return result
 
     # ------------------------------------------------------------------

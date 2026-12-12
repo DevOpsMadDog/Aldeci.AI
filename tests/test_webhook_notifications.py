@@ -6,29 +6,12 @@ event validation, org isolation, HMAC signing, DB schema.
 from __future__ import annotations
 
 import json
-import os
-import sqlite3
-import sys
-import tempfile
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict
 from unittest.mock import MagicMock, patch
-
-import pytest
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for sub in ("suite-api", "suite-core"):
-    p = os.path.join(ROOT, sub)
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-# Patch api_key_auth before importing the router
-from unittest.mock import MagicMock, patch
-import apps.api.auth_deps as _auth_deps
-_auth_deps.api_key_auth = MagicMock(return_value=None)
 
 import apps.api.webhook_notifications_router as _mod
+import pytest
 from apps.api.webhook_notifications_router import (
     SUPPORTED_EVENTS,
     RegisterWebhookRequest,
@@ -37,22 +20,19 @@ from apps.api.webhook_notifications_router import (
     _row_to_dict,
     _sign,
     fire_event,
-    router,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(autouse=True)
-def _tmp_db(tmp_path):
+def _tmp_db(tmp_path, monkeypatch):
     """Redirect all DB writes to a temp file for each test."""
     db_file = str(tmp_path / "wn_test.db")
-    orig = _mod._DB_PATH_OVERRIDE
-    _mod._DB_PATH_OVERRIDE = db_file
-    yield db_file
-    _mod._DB_PATH_OVERRIDE = orig
+    monkeypatch.setattr(_mod, "_DB_PATH_OVERRIDE", db_file)
+    return db_file
 
 
 def _insert_webhook(
@@ -93,6 +73,7 @@ def _insert_webhook(
 # Test 1: RegisterWebhookRequest validation
 # ---------------------------------------------------------------------------
 
+
 class TestRegisterWebhookRequest:
     def test_valid_request(self):
         req = RegisterWebhookRequest(
@@ -132,6 +113,7 @@ class TestRegisterWebhookRequest:
 # Test 2: HMAC signing
 # ---------------------------------------------------------------------------
 
+
 class TestHMACSign:
     def test_sign_produces_sha256_prefix(self):
         sig = _sign("mysecret", b'{"event":"test"}')
@@ -152,6 +134,7 @@ class TestHMACSign:
 # ---------------------------------------------------------------------------
 # Test 3: DB schema and open_db
 # ---------------------------------------------------------------------------
+
 
 class TestDatabase:
     def test_schema_creates_webhooks_table(self):
@@ -185,6 +168,7 @@ class TestDatabase:
 # Test 4: fire_event — no matching webhooks
 # ---------------------------------------------------------------------------
 
+
 class TestFireEvent:
     def test_no_webhooks_returns_empty(self):
         results = fire_event("alert.created", {"severity": "high"}, "org-no-webhooks")
@@ -209,7 +193,9 @@ class TestFireEvent:
     def test_matching_webhook_attempted(self):
         _insert_webhook(org_id="org-match", events=["alert.created"])
         fake_result = {"status": "success", "http_status": 200, "error": None}
-        with patch.object(_mod, "_deliver_with_retry", return_value=fake_result) as mock_deliver:
+        with patch.object(
+            _mod, "_deliver_with_retry", return_value=fake_result
+        ) as mock_deliver:
             results = fire_event("alert.created", {"host": "web01"}, "org-match")
         assert len(results) == 1
         assert results[0]["status"] == "success"
@@ -228,6 +214,7 @@ class TestFireEvent:
 # ---------------------------------------------------------------------------
 # Test 5: Retry logic — _deliver_once
 # ---------------------------------------------------------------------------
+
 
 class TestDeliveryRetry:
     def test_deliver_once_success(self):
@@ -260,6 +247,7 @@ class TestDeliveryRetry:
 
     def test_deliver_once_timeout(self):
         import requests as _req
+
         with patch("requests.post", side_effect=_req.Timeout()):
             result = _deliver_once("https://example.com/hook", "secret", "test", {}, 1)
         assert result["status"] == "failed"
@@ -313,13 +301,16 @@ class TestDeliveryRetry:
 # Test 6: webhook state updates
 # ---------------------------------------------------------------------------
 
+
 class TestWebhookStateUpdate:
     def test_success_resets_fail_count(self):
         wh_id = _insert_webhook(org_id="org-state", fail_count=2)
         _mod._update_webhook_state(wh_id, success=True)
         conn = _open_db()
         try:
-            row = conn.execute("SELECT fail_count FROM webhooks WHERE id=?", (wh_id,)).fetchone()
+            row = conn.execute(
+                "SELECT fail_count FROM webhooks WHERE id=?", (wh_id,)
+            ).fetchone()
         finally:
             conn.close()
         assert row["fail_count"] == 0
@@ -329,18 +320,24 @@ class TestWebhookStateUpdate:
         _mod._update_webhook_state(wh_id, success=False)
         conn = _open_db()
         try:
-            row = conn.execute("SELECT fail_count FROM webhooks WHERE id=?", (wh_id,)).fetchone()
+            row = conn.execute(
+                "SELECT fail_count FROM webhooks WHERE id=?", (wh_id,)
+            ).fetchone()
         finally:
             conn.close()
         assert row["fail_count"] == 1
 
     def test_three_failures_deactivates_webhook(self):
         # fail_count already at MAX_RETRIES - 1, one more should disable
-        wh_id = _insert_webhook(org_id="org-deactivate", fail_count=_mod._MAX_RETRIES - 1)
+        wh_id = _insert_webhook(
+            org_id="org-deactivate", fail_count=_mod._MAX_RETRIES - 1
+        )
         _mod._update_webhook_state(wh_id, success=False)
         conn = _open_db()
         try:
-            row = conn.execute("SELECT active, fail_count FROM webhooks WHERE id=?", (wh_id,)).fetchone()
+            row = conn.execute(
+                "SELECT active, fail_count FROM webhooks WHERE id=?", (wh_id,)
+            ).fetchone()
         finally:
             conn.close()
         assert row["active"] == 0
@@ -349,6 +346,7 @@ class TestWebhookStateUpdate:
 # ---------------------------------------------------------------------------
 # Test 7: SUPPORTED_EVENTS coverage
 # ---------------------------------------------------------------------------
+
 
 class TestSupportedEvents:
     def test_alert_events_present(self):
@@ -371,6 +369,7 @@ class TestSupportedEvents:
 # Test 8: Multiple webhooks for same org
 # ---------------------------------------------------------------------------
 
+
 class TestMultiWebhook:
     def test_all_matching_webhooks_receive_event(self):
         org = "org-multi"
@@ -379,7 +378,9 @@ class TestMultiWebhook:
         _insert_webhook(org_id=org, events=["sla.breach"])  # should not match
 
         fake_result = {"status": "success", "http_status": 200, "error": None}
-        with patch.object(_mod, "_deliver_with_retry", return_value=fake_result) as mock:
+        with patch.object(
+            _mod, "_deliver_with_retry", return_value=fake_result
+        ) as mock:
             results = fire_event("alert.created", {}, org)
 
         assert len(results) == 2  # only 2 of 3 subscribe to alert.created

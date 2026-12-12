@@ -19,12 +19,7 @@
  * Pattern adapted from e2e/golden-paths.spec.ts (commit 71dfe888).
  */
 import { test, expect, type Page, type Request } from "@playwright/test";
-
-const API_BASE = process.env.VITE_API_URL || "http://localhost:8000";
-const API_TOKEN =
-  process.env.FIXOPS_API_TOKEN ||
-  "fixops_ent_REDACTED_SET_FIXOPS_API_TOKEN";
-const ORG_ID = "verify-test";
+import { signInLegacy as authenticate } from "./helpers/sign-in-legacy";
 
 /** Mock-data signatures that must NOT appear in any P0 hero DOM. */
 const MOCK_SIGNATURES = [
@@ -40,23 +35,6 @@ const MOCK_SIGNATURES = [
   "fixture",
   "FIXTURE",
 ];
-
-/** Inject API key + org_id + admin role so RBAC-gated heroes (Admin) render. */
-async function authenticate(page: Page): Promise<void> {
-  await page.addInitScript(
-    ({ token, org }) => {
-      window.localStorage.setItem("aldeci.authToken", token);
-      window.localStorage.setItem("aldeci.orgId", org);
-      // Persona/role hints for RBAC-gated routes (Admin requires "admin")
-      window.localStorage.setItem("aldeci.userRole", "admin");
-      window.localStorage.setItem(
-        "aldeci.user",
-        JSON.stringify({ id: "qa-e2e", email: "qa@aldeci.dev", role: "admin", roles: ["admin"] }),
-      );
-    },
-    { token: API_TOKEN, org: ORG_ID },
-  );
-}
 
 /** Spy on /api/v1/ requests fired during a page navigation. */
 function spyApiCalls(page: Page): { hits: string[] } {

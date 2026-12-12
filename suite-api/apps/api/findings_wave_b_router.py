@@ -40,17 +40,22 @@ the missing capability. **No mock data is ever returned.**
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
 
-from apps.api.auth_deps import api_key_auth
+from apps.api.auth_deps import api_key_auth, require_scope
+from apps.api.console_portfolio import router as portfolio_router
 from apps.api.dependencies import get_org_id
-from fastapi import APIRouter, Depends, HTTPException, Query
+from apps.api.metadata_quality import router as metadata_router
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Wave B — Findings/Risk/Scoring"])
+router.include_router(portfolio_router)
+router.include_router(metadata_router)
 
 
 # ---------------------------------------------------------------------------
@@ -66,9 +71,39 @@ def _findings_engine() -> Any:
         engine = _engines.get("findings")
         if engine is None:
             from core.security_findings_engine import SecurityFindingsEngine
+
             engine = SecurityFindingsEngine()
             _engines["findings"] = engine
         return engine
+
+
+@router.get(
+    "/api/v1/findings/console/lineage",
+    dependencies=[Depends(api_key_auth), Depends(require_scope("read:findings"))],
+)
+def record_lineage(
+    response: Response,
+    org_id: str = Depends(get_org_id),
+    q: str = Query("", max_length=120),
+    unassigned: bool = Query(False),
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=2147483647),
+) -> dict[str, Any]:
+    """Group open records by their imported source, asset and owner labels."""
+    from core.record_lineage import read_lineage
+    from core.security_findings_engine import _default_db
+
+    # The engine constructor creates tables and backfills rows on cold start.
+    # Reuse its configured path without initializing it for a read-only request.
+    with _engine_lock:
+        engine = _engines.get("findings")
+        path = engine.db_path if engine is not None else _default_db()
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return read_lineage(path, org_id, q, unassigned, limit, offset)
+    except sqlite3.Error as exc:
+        logger.error("Record lineage unavailable (%s)", type(exc).__name__)
+        raise HTTPException(503, "Record metadata unavailable.") from exc
 
 
 def _scoring_engine() -> Any:
@@ -76,6 +111,7 @@ def _scoring_engine() -> Any:
         engine = _engines.get("scoring")
         if engine is None:
             from core.vulnerability_scoring_engine import VulnerabilityScoringEngine
+
             engine = VulnerabilityScoringEngine()
             _engines["scoring"] = engine
         return engine
@@ -85,9 +121,8 @@ def _risk_quant_v2() -> Any:
     with _engine_lock:
         engine = _engines.get("risk_quant_v2")
         if engine is None:
-            from core.risk_quantification_engine_v2 import (
-                RiskQuantificationEngineV2,
-            )
+            from core.risk_quantification_engine_v2 import RiskQuantificationEngineV2
+
             engine = RiskQuantificationEngineV2()
             _engines["risk_quant_v2"] = engine
         return engine
@@ -100,6 +135,7 @@ def _risk_quantifier() -> Any:
             import os
 
             from core.risk_quantifier import get_risk_quantifier
+
             engine = get_risk_quantifier(
                 db_path=os.environ.get("RISK_QUANTIFIER_DB", "risk_quantifier.db"),
             )
@@ -112,6 +148,7 @@ def _attack_path_engine() -> Any:
         engine = _engines.get("attack_path")
         if engine is None:
             from core.attack_path_engine import AttackPathEngine
+
             engine = AttackPathEngine()
             _engines["attack_path"] = engine
         return engine
@@ -122,6 +159,7 @@ def _sbom_engine() -> Any:
         engine = _engines.get("sbom")
         if engine is None:
             from core.sbom_engine import SBOMEngine
+
             engine = SBOMEngine()
             _engines["sbom"] = engine
         return engine
@@ -132,6 +170,7 @@ def _rql_engine() -> Any:
         engine = _engines.get("rql")
         if engine is None:
             from core.security_query_language_engine import get_engine as _rql_get
+
             engine = _rql_get()
             _engines["rql"] = engine
         return engine
@@ -174,7 +213,9 @@ class FAIRQuantifyRequest(BaseModel):
     """POST /api/v1/risk/quantify-fair body — accepts either an existing
     scenario_id (re-quantify) or finding-derived parameters (quantify_finding)."""
 
-    scenario_id: Optional[str] = Field(default=None, description="Existing scenario id to quantify")
+    scenario_id: Optional[str] = Field(
+        default=None, description="Existing scenario id to quantify"
+    )
     finding: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Finding payload to derive parameters from (severity, asset_type, ...)",
@@ -209,7 +250,9 @@ class ToxicComboRule(BaseModel):
     description: str = Field(default="", max_length=2000)
     severity: str = Field(default="high", pattern=r"^(critical|high|medium|low|info)$")
     predicates: List[Dict[str, Any]] = Field(
-        ..., min_length=1, description="Predicate clauses (attribute + operator + value)"
+        ...,
+        min_length=1,
+        description="Predicate clauses (attribute + operator + value)",
     )
     require_all: bool = Field(default=True)
 
@@ -224,7 +267,9 @@ class SubscribeReevalRequest(BaseModel):
 class RQLQueryRequest(BaseModel):
     """POST /api/v1/investigate/rql body."""
 
-    query: str = Field(..., min_length=1, max_length=20_000, description="RQL DSL string")
+    query: str = Field(
+        ..., min_length=1, max_length=20_000, description="RQL DSL string"
+    )
     provider: str = Field(default="memory", pattern=r"^(memory|sqlite)$")
 
 
@@ -300,6 +345,7 @@ def findings_drift(
     if since:
         # day-by-day reconstruction from the lifecycle lookup
         from datetime import datetime, timedelta, timezone
+
         try:
             start = datetime.fromisoformat(since.replace("Z", "+00:00"))
         except ValueError as exc:
@@ -359,7 +405,7 @@ def list_findings(
     status: Optional[str] = Query(
         default=None,
         description="Lifecycle status filter (new|unchanged|resolved) "
-                    "or canonical engine status (open|in-progress|...)",
+        "or canonical engine status (open|in-progress|...)",
     ),
     severity: Optional[str] = Query(default=None),
     source_tool: Optional[str] = Query(default=None),
@@ -377,15 +423,22 @@ def list_findings(
     normalized_status = _API_TO_ENGINE_STATUS.get(status, status)
     rows = engine.list_findings(
         org_id=org_id,
-        status=normalized_status if normalized_status not in {"new", "unchanged"} else None,
+        status=normalized_status
+        if normalized_status not in {"new", "unchanged"}
+        else None,
         severity=severity,
         source_tool=source_tool,
     )
     if status == "new":
-        rows = [r for r in rows if int(r.get("unchanged_scan_count") or 0) == 0
-                and r.get("status") not in {"resolved", "suppressed"}]
+        rows = [
+            r
+            for r in rows
+            if int(r.get("unchanged_scan_count") or 0) == 0
+            and r.get("status") not in {"resolved", "suppressed"}
+        ]
     elif status == "unchanged":
         rows = [r for r in rows if int(r.get("unchanged_scan_count") or 0) > 0]
+
     def _present(row: Dict[str, Any]) -> Dict[str, Any]:
         stored = row.get("status")
         if isinstance(stored, str) and stored in _ENGINE_TO_API_STATUS:
@@ -432,9 +485,7 @@ def finding_score_breakdown(
     # The finding row may carry a vuln_score_id reference (when scored).
     vuln_score_id = finding.get("vuln_score_id") or finding.get("id")
     breakdown = scoring_eng.get_score_breakdown(org_id, vuln_score_id)
-    transparency = scoring_eng.get_formula_transparency(
-        org_id, finding_id=finding_id
-    )
+    transparency = scoring_eng.get_formula_transparency(org_id, finding_id=finding_id)
     return {
         "finding_id": finding_id,
         "org_id": org_id,
@@ -582,9 +633,7 @@ def attack_path_choke_points(
     sources: str = Query(
         ..., description="Comma-separated entry-point node ids (sources)"
     ),
-    sinks: str = Query(
-        ..., description="Comma-separated crown-jewel node ids (sinks)"
-    ),
+    sinks: str = Query(..., description="Comma-separated crown-jewel node ids (sinks)"),
     top_k: int = Query(default=10, ge=1, le=100),
 ) -> Dict[str, Any]:
     """Rank attack-graph edges by their max-flow / min-cut blast-reduction
@@ -765,8 +814,8 @@ def sbom_reeval_history(
         "count": len(matching),
         "schedules": matching,
         "_notes": "Per-execution audit log requires SBOMEngine.list_reeval_runs "
-                  "(future enhancement). Returned data is the schedule + "
-                  "last_run_at/findings_delta summary.",
+        "(future enhancement). Returned data is the schedule + "
+        "last_run_at/findings_delta summary.",
     }
 
 
@@ -795,7 +844,9 @@ def investigate_rql(
         # The RQL engine raises typed errors — surface them as 400/422.
         msg = str(exc)
         if "syntax" in msg.lower() or "expected" in msg.lower():
-            raise HTTPException(status_code=400, detail=f"Query syntax error: {msg}") from exc
+            raise HTTPException(
+                status_code=400, detail=f"Query syntax error: {msg}"
+            ) from exc
         raise HTTPException(status_code=422, detail=f"Query error: {msg}") from exc
     return {
         "org_id": org_id,

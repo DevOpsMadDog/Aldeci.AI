@@ -7,6 +7,7 @@ ticketing systems, notification channels, cloud platforms, and more.
 
 SQLite-backed with a built-in catalog of 20+ integrations.
 """
+
 from __future__ import annotations
 
 import json
@@ -67,7 +68,9 @@ class MarketplaceApp(BaseModel):
 
     id: str = Field(..., description="Unique app identifier (slug)")
     name: str = Field(..., description="Human-readable name")
-    description: str = Field(..., description="Brief description of what the integration does")
+    description: str = Field(
+        ..., description="Brief description of what the integration does"
+    )
     category: IntegrationCategory
     version: str = Field(..., description="Latest available version")
     author: str = Field(..., description="Publisher / maintainer name")
@@ -80,8 +83,12 @@ class MarketplaceApp(BaseModel):
         default_factory=list,
         description="OAuth / permission scopes needed by this integration",
     )
-    install_count: int = Field(default=0, ge=0, description="Total install count across all orgs")
-    rating: float = Field(default=0.0, ge=0.0, le=5.0, description="Average user rating (0-5)")
+    install_count: int = Field(
+        default=0, ge=0, description="Total install count across all orgs"
+    )
+    rating: float = Field(
+        default=0.0, ge=0.0, le=5.0, description="Average user rating (0-5)"
+    )
     org_id: Optional[str] = Field(
         None,
         description="If set, this is a private/custom app visible only to this org",
@@ -101,7 +108,9 @@ class InstalledApp(BaseModel):
         description="When the app was installed",
     )
     status: AppStatus = Field(default=AppStatus.ACTIVE)
-    installed_by: str = Field(..., description="User ID or service account that installed the app")
+    installed_by: str = Field(
+        ..., description="User ID or service account that installed the app"
+    )
 
 
 class AppRating(BaseModel):
@@ -132,7 +141,10 @@ _BUILTIN_CATALOG: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "severity": {"type": "string", "default": "CRITICAL,HIGH"},
-                "scan_target": {"type": "string", "description": "Image name or filesystem path"},
+                "scan_target": {
+                    "type": "string",
+                    "description": "Image name or filesystem path",
+                },
             },
         },
         "required_scopes": ["scanner:read"],
@@ -171,7 +183,10 @@ _BUILTIN_CATALOG: List[Dict[str, Any]] = [
         "config_schema": {
             "type": "object",
             "properties": {
-                "api_token": {"type": "string", "description": "Semgrep Cloud API token"},
+                "api_token": {
+                    "type": "string",
+                    "description": "Semgrep Cloud API token",
+                },
                 "rules": {"type": "string", "default": "auto"},
             },
         },
@@ -280,7 +295,10 @@ _BUILTIN_CATALOG: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["webhook_url"],
             "properties": {
-                "webhook_url": {"type": "string", "description": "Slack Incoming Webhook URL"},
+                "webhook_url": {
+                    "type": "string",
+                    "description": "Slack Incoming Webhook URL",
+                },
                 "channel": {"type": "string", "default": "#security"},
                 "mention_on_critical": {"type": "boolean", "default": True},
             },
@@ -301,7 +319,10 @@ _BUILTIN_CATALOG: List[Dict[str, Any]] = [
             "type": "object",
             "required": ["routing_key"],
             "properties": {
-                "routing_key": {"type": "string", "description": "PagerDuty Events API v2 routing key"},
+                "routing_key": {
+                    "type": "string",
+                    "description": "PagerDuty Events API v2 routing key",
+                },
                 "severity_threshold": {"type": "string", "default": "high"},
             },
         },
@@ -387,7 +408,10 @@ _BUILTIN_CATALOG: List[Dict[str, Any]] = [
             "required": ["project_id", "service_account_json"],
             "properties": {
                 "project_id": {"type": "string"},
-                "service_account_json": {"type": "string", "description": "JSON key file contents"},
+                "service_account_json": {
+                    "type": "string",
+                    "description": "JSON key file contents",
+                },
                 "organization_id": {"type": "string"},
             },
         },
@@ -650,6 +674,8 @@ class Marketplace:
         conn = self._get_conn()
         try:
             for app in _BUILTIN_CATALOG:
+                # Keep a fully seeded startup read-only. Another worker may
+                # insert after this lookup, so resolve ID conflicts in SQLite.
                 existing = conn.execute(
                     "SELECT id FROM catalog WHERE id = ?", (app["id"],)
                 ).fetchone()
@@ -660,14 +686,17 @@ class Marketplace:
                             (id, name, description, category, version, author,
                              icon_url, config_schema, required_scopes, install_count, rating, org_id)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO NOTHING
                         """,
                         (
                             app["id"],
                             app["name"],
                             app["description"],
-                            app["category"].value
-                            if isinstance(app["category"], IntegrationCategory)
-                            else app["category"],
+                            (
+                                app["category"].value
+                                if isinstance(app["category"], IntegrationCategory)
+                                else app["category"]
+                            ),
                             app["version"],
                             app["author"],
                             app.get("icon_url"),
@@ -747,7 +776,9 @@ class Marketplace:
         """Return details for a specific app, or None if not found."""
         conn = self._get_conn()
         try:
-            row = conn.execute("SELECT * FROM catalog WHERE id = ?", (app_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM catalog WHERE id = ?", (app_id,)
+            ).fetchone()
             return self._row_to_app(row) if row else None
         finally:
             conn.close()
@@ -775,7 +806,9 @@ class Marketplace:
                 (app_id, org_id),
             ).fetchone()
             if existing:
-                raise ValueError(f"App '{app_id}' is already installed for org '{org_id}'")
+                raise ValueError(
+                    f"App '{app_id}' is already installed for org '{org_id}'"
+                )
 
             now = datetime.now(timezone.utc).isoformat()
             conn.execute(
@@ -783,11 +816,19 @@ class Marketplace:
                 INSERT INTO installed_apps (app_id, org_id, config, installed_at, status, installed_by)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (app_id, org_id, json.dumps(config), now, AppStatus.ACTIVE.value, installed_by),
+                (
+                    app_id,
+                    org_id,
+                    json.dumps(config),
+                    now,
+                    AppStatus.ACTIVE.value,
+                    installed_by,
+                ),
             )
             # Increment install_count
             conn.execute(
-                "UPDATE catalog SET install_count = install_count + 1 WHERE id = ?", (app_id,)
+                "UPDATE catalog SET install_count = install_count + 1 WHERE id = ?",
+                (app_id,),
             )
             conn.commit()
 
@@ -991,7 +1032,6 @@ class Marketplace:
             total_installs = 0
             rating_sum = 0.0
             rating_count = 0
-            top_app_row = None
             top_app_count = -1
 
             for row in rows:
@@ -1006,7 +1046,8 @@ class Marketplace:
 
             # Fetch top app id separately
             top_row = conn.execute(
-                "SELECT id, install_count FROM catalog WHERE (org_id IS NULL OR org_id = ?) ORDER BY install_count DESC LIMIT 1",
+                "SELECT id, install_count FROM catalog WHERE (org_id IS NULL OR org_id = ?) "
+                "ORDER BY install_count DESC LIMIT 1",
                 params,
             ).fetchone()
 

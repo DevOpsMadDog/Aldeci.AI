@@ -4,6 +4,7 @@ Inventory database manager using SQLite.
 import json
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -27,11 +28,16 @@ class InventoryDB:
         return conn
 
     def _init_tables(self):
-        """Initialize database tables."""
-        conn = self._get_connection()
-        try:
+        """Create or migrate the schema atomically across concurrent workers."""
+        with closing(self._get_connection()) as conn, conn:
+            # A concurrent schema upgrade may outlast the normal 5s query wait.
+            conn.execute("PRAGMA busy_timeout=30000")
+            # executescript can commit a prior transaction. Start the writer
+            # lock inside it and keep it through schema inspection and upgrade.
             conn.executescript(
                 """
+                BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS applications (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -44,7 +50,8 @@ class InventoryDB:
                     tags TEXT,
                     metadata TEXT,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    org_id TEXT NOT NULL DEFAULT 'default'
                 );
 
                 CREATE TABLE IF NOT EXISTS services (
@@ -97,22 +104,30 @@ class InventoryDB:
                 CREATE INDEX IF NOT EXISTS idx_components_app ON components(application_id);
             """
             )
-            conn.commit()
             # Schema migration: ensure org_id column exists, backfill, and index.
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(applications)").fetchall()
+            }
             if "org_id" not in cols:
                 import logging as _l
+
                 _l.getLogger(__name__).warning(
                     "LEGACY DB DETECTED: applications.org_id missing — adding column and backfilling to 'default'"
                 )
-                conn.execute("ALTER TABLE applications ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
-                conn.execute("UPDATE applications SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_applications_org_id ON applications(org_id)")
-                conn.commit()
-        finally:
-            conn.close()
+                conn.execute(
+                    "ALTER TABLE applications ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'"
+                )
+                conn.execute(
+                    "UPDATE applications SET org_id = 'default' WHERE org_id IS NULL OR org_id = ''"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_applications_org_id ON applications(org_id)"
+            )
 
-    def create_application(self, app: Application, org_id: str = "default") -> Application:
+    def create_application(
+        self, app: Application, org_id: str = "default"
+    ) -> Application:
         """Create new application."""
         if not app.id:
             app.id = str(uuid.uuid4())
@@ -144,7 +159,9 @@ class InventoryDB:
         finally:
             conn.close()
 
-    def get_application(self, app_id: str, org_id: Optional[str] = None) -> Optional[Application]:
+    def get_application(
+        self, app_id: str, org_id: Optional[str] = None
+    ) -> Optional[Application]:
         """Get application by ID. If org_id is provided, enforces ownership."""
         conn = self._get_connection()
         try:
@@ -154,9 +171,13 @@ class InventoryDB:
             if not row:
                 return None
             if org_id is not None:
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(applications)").fetchall()}
+                cols = {
+                    r[1]
+                    for r in conn.execute("PRAGMA table_info(applications)").fetchall()
+                }
                 if "org_id" not in cols:
                     import logging as _l
+
                     _l.getLogger(__name__).warning(
                         "LEGACY DB DETECTED: applications.org_id missing — returning None for safety"
                     )
@@ -167,11 +188,16 @@ class InventoryDB:
         finally:
             conn.close()
 
-    def list_applications(self, org_id: Optional[str] = None, limit: int = 100, offset: int = 0) -> List[Application]:
+    def list_applications(
+        self, org_id: Optional[str] = None, limit: int = 100, offset: int = 0
+    ) -> List[Application]:
         """List applications with pagination, optionally filtered by org_id."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(applications)").fetchall()
+            }
             if org_id is not None and "org_id" in cols:
                 rows = conn.execute(
                     "SELECT * FROM applications WHERE org_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
@@ -180,6 +206,7 @@ class InventoryDB:
             else:
                 if org_id is not None and "org_id" not in cols:
                     import logging as _l
+
                     _l.getLogger(__name__).warning(
                         "LEGACY DB DETECTED: applications.org_id missing — returning empty for safety, run migration"
                     )
@@ -196,7 +223,10 @@ class InventoryDB:
         """Return total count of applications, optionally scoped to org_id."""
         conn = self._get_connection()
         try:
-            cols = {row[1] for row in conn.execute("PRAGMA table_info(applications)").fetchall()}
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(applications)").fetchall()
+            }
             if org_id is not None and "org_id" in cols:
                 row = conn.execute(
                     "SELECT COUNT(*) FROM applications WHERE org_id = ?", (org_id,)

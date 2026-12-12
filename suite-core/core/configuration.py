@@ -1266,12 +1266,14 @@ class OverlayConfig:
 
 # Credentials that appear in this repository and are therefore public.
 # Anything here is treated as "not configured" outside an explicit demo posture.
-_PUBLISHED_PLACEHOLDER_TOKENS = frozenset({
-    "fixops_ent_YOUR_TOKEN_HERE",   # .env.example
-    "aldeci-demo-token",            # docker-compose.yml default
-    "changeme",
-    "CHANGEME",
-})
+_PUBLISHED_PLACEHOLDER_TOKENS = frozenset(
+    {
+        "fixops_ent_YOUR_TOKEN_HERE",  # .env.example
+        "aldeci-demo-token",  # docker-compose.yml default
+        "changeme",
+        "CHANGEME",
+    }
+)
 
 
 def load_overlay(
@@ -1523,7 +1525,8 @@ def load_overlay(
                     logger.warning(
                         "%s is the published placeholder %r. Fine for a local "
                         "demo; set a real value before exposing this instance.",
-                        token_env, secret.strip(),
+                        token_env,
+                        secret.strip(),
                     )
                 else:
                     raise RuntimeError(
@@ -1580,9 +1583,8 @@ def load_overlay(
                 os.environ.setdefault(str(token_env), generated)
                 logger.warning(
                     "%s is not set — generated an ephemeral API token for this "
-                    "process. It changes on every restart, so set %s to keep it:"
-                    "\n\n    export %s=%s\n",
-                    token_env, token_env, token_env, generated,
+                    "process. Supply a persistent credential through your secret manager.",
+                    token_env,
                 )
                 auth_tokens.append(generated)
             else:

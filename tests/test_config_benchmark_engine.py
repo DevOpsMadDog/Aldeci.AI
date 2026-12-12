@@ -16,16 +16,14 @@ cover the ConfigBenchmarkError guard.
 from __future__ import annotations
 
 import shutil
+import subprocess as _sp
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List
 
 import pytest
-
 from core.config_benchmark_engine import ConfigBenchmarkEngine, ConfigBenchmarkError
-
-import subprocess as _sp
 
 
 def _checkov_functional() -> bool:
@@ -55,9 +53,26 @@ _REQUIRES_CHECKOV = pytest.mark.skipif(
 # Fixture path — a real IaC directory with both pass and fail checkov results
 # ---------------------------------------------------------------------------
 
-_FIXTURE_DIR = str(
-    Path(__file__).resolve().parent / "fixtures" / "checkov_target"
-)
+_FIXTURE_DIR = str(Path(__file__).resolve().parent / "fixtures" / "checkov_target")
+
+
+@pytest.fixture(autouse=True)
+def _allow_fixture_root(monkeypatch):
+    """The scanner only reads paths inside FIXOPS_SCANNER_ALLOWED_ROOTS."""
+    import os
+    import tempfile
+
+    # Setting the variable makes it authoritative, so keep the temp dir
+    # (tmp_path) allowed alongside the repo fixtures.
+    roots = [
+        os.environ.get("FIXOPS_SCANNER_ALLOWED_ROOTS", ""),
+        str(Path(__file__).resolve().parent / "fixtures"),
+        tempfile.gettempdir(),
+    ]
+    monkeypatch.setenv(
+        "FIXOPS_SCANNER_ALLOWED_ROOTS", os.pathsep.join(r for r in roots if r)
+    )
+
 
 # ---------------------------------------------------------------------------
 # pytest fixtures
@@ -74,11 +89,15 @@ ORG_A = "org-bench-aaa"
 ORG_B = "org-bench-bbb"
 
 
-def _profile(name="Test Profile", standard="CIS", target_type="linux_server", version="1.0"):
+def _profile(
+    name="Test Profile", standard="CIS", target_type="linux_server", version="1.0"
+):
     return dict(name=name, standard=standard, target_type=target_type, version=version)
 
 
-def _check(ref="CIS-1.1.1", title="Ensure test", severity="medium", category="Access Control"):
+def _check(
+    ref="CIS-1.1.1", title="Ensure test", severity="medium", category="Access Control"
+):
     return dict(
         check_ref=ref,
         title=title,
@@ -93,11 +112,15 @@ def _check(ref="CIS-1.1.1", title="Ensure test", severity="medium", category="Ac
 def _add_checks(engine, org_id, profile_id, count=5):
     """Helper: add N checks to a profile."""
     for i in range(count):
-        engine.add_check(org_id, profile_id, _check(
-            ref=f"CIS-1.1.{i+1}",
-            title=f"Check {i+1}",
-            severity=["critical", "high", "medium", "low", "info"][i % 5],
-        ))
+        engine.add_check(
+            org_id,
+            profile_id,
+            _check(
+                ref=f"CIS-1.1.{i+1}",
+                title=f"Check {i+1}",
+                severity=["critical", "high", "medium", "low", "info"][i % 5],
+            ),
+        )
 
 
 def _now() -> str:
@@ -153,8 +176,19 @@ def _seed_assessment_result(
                      passed, failed, warnings, not_applicable, score, status)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)
                 """,
-                (result_id, org_id, profile_id, target_name, now,
-                 n_pass, n_fail, n_warn, n_na, score, status),
+                (
+                    result_id,
+                    org_id,
+                    profile_id,
+                    target_name,
+                    now,
+                    n_pass,
+                    n_fail,
+                    n_warn,
+                    n_na,
+                    score,
+                    status,
+                ),
             )
 
             for i, check_id in enumerate(check_ids):
@@ -166,7 +200,10 @@ def _seed_assessment_result(
                     VALUES (?,?,?,?,?,?,?)
                     """,
                     (
-                        str(uuid.uuid4()), org_id, result_id, check_id,
+                        str(uuid.uuid4()),
+                        org_id,
+                        result_id,
+                        check_id,
                         "enabled" if cr_status == "pass" else "disabled",
                         cr_status,
                         f"Auto-seeded check result {i+1}",
@@ -204,7 +241,9 @@ class TestProfiles:
     def test_create_profile_all_standards(self, engine):
         standards = ["CIS", "DISA_STIG", "NIST_800_53", "PCI_DSS_HW", "custom"]
         for std in standards:
-            result = engine.create_profile(ORG_A, _profile(name=f"Profile {std}", standard=std))
+            result = engine.create_profile(
+                ORG_A, _profile(name=f"Profile {std}", standard=std)
+            )
             assert result["standard"] == std
 
     def test_create_profile_invalid_standard_defaults_custom(self, engine):
@@ -212,10 +251,19 @@ class TestProfiles:
         assert result["standard"] == "custom"
 
     def test_create_profile_all_target_types(self, engine):
-        target_types = ["linux_server", "windows_server", "network_device",
-                        "kubernetes", "docker", "aws", "azure"]
+        target_types = [
+            "linux_server",
+            "windows_server",
+            "network_device",
+            "kubernetes",
+            "docker",
+            "aws",
+            "azure",
+        ]
         for tt in target_types:
-            result = engine.create_profile(ORG_A, _profile(name=f"Profile {tt}", target_type=tt))
+            result = engine.create_profile(
+                ORG_A, _profile(name=f"Profile {tt}", target_type=tt)
+            )
             assert result["target_type"] == tt
 
     def test_list_profiles_empty(self, engine):
@@ -230,7 +278,9 @@ class TestProfiles:
 
     def test_list_profiles_filtered_by_standard(self, engine):
         engine.create_profile(ORG_A, _profile(name="CIS Profile", standard="CIS"))
-        engine.create_profile(ORG_A, _profile(name="NIST Profile", standard="NIST_800_53"))
+        engine.create_profile(
+            ORG_A, _profile(name="NIST Profile", standard="NIST_800_53")
+        )
         cis = engine.list_profiles(ORG_A, standard="CIS")
         nist = engine.list_profiles(ORG_A, standard="NIST_800_53")
         assert len(cis) == 1
@@ -263,9 +313,15 @@ class TestChecks:
 
     def test_add_check_stores_fields(self, engine):
         profile = engine.create_profile(ORG_A, _profile())
-        engine.add_check(ORG_A, profile["profile_id"], _check(
-            ref="CIS-2.1.1", title="Ensure SSH", severity="high",
-        ))
+        engine.add_check(
+            ORG_A,
+            profile["profile_id"],
+            _check(
+                ref="CIS-2.1.1",
+                title="Ensure SSH",
+                severity="high",
+            ),
+        )
         checks = engine.list_checks(ORG_A, profile["profile_id"])
         assert len(checks) == 1
         assert checks[0]["check_ref"] == "CIS-2.1.1"
@@ -274,7 +330,9 @@ class TestChecks:
     def test_list_checks_filtered_by_severity(self, engine):
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=5)
-        critical_checks = engine.list_checks(ORG_A, profile["profile_id"], severity="critical")
+        critical_checks = engine.list_checks(
+            ORG_A, profile["profile_id"], severity="critical"
+        )
         assert all(c["severity"] == "critical" for c in critical_checks)
 
     def test_list_checks_org_isolation(self, engine):
@@ -306,7 +364,9 @@ class TestRunAssessmentRealCheckov:
     )
     def test_run_assessment_real_checkov_produces_results(self, engine):
         """run_assessment() must produce real check results persisted in SQLite."""
-        profile = engine.create_profile(ORG_A, _profile(standard="CIS", target_type="aws"))
+        profile = engine.create_profile(
+            ORG_A, _profile(standard="CIS", target_type="aws")
+        )
         result = engine.run_assessment(
             ORG_A,
             profile["profile_id"],
@@ -340,7 +400,9 @@ class TestRunAssessmentRealCheckov:
     )
     def test_run_assessment_persists_check_results_to_db(self, engine):
         """All check_results must be readable back via get_assessment()."""
-        profile = engine.create_profile(ORG_A, _profile(standard="CIS", target_type="aws"))
+        profile = engine.create_profile(
+            ORG_A, _profile(standard="CIS", target_type="aws")
+        )
         result = engine.run_assessment(
             ORG_A,
             profile["profile_id"],
@@ -353,15 +415,15 @@ class TestRunAssessmentRealCheckov:
         detail = engine.get_assessment(ORG_A, result_id)
         assert detail, "get_assessment() returned empty — nothing persisted"
         assert "check_results" in detail
-        assert len(detail["check_results"]) == result["total_checks"], (
-            f"Expected {result['total_checks']} check_results, got {len(detail['check_results'])}"
-        )
+        assert (
+            len(detail["check_results"]) == result["total_checks"]
+        ), f"Expected {result['total_checks']} check_results, got {len(detail['check_results'])}"
 
         # get_failed_checks() must return only fail rows
         failures = engine.get_failed_checks(ORG_A, result_id)
-        assert len(failures) == result["failed"], (
-            f"Expected {result['failed']} failures, got {len(failures)}"
-        )
+        assert (
+            len(failures) == result["failed"]
+        ), f"Expected {result['failed']} failures, got {len(failures)}"
         assert all(f["status"] == "fail" for f in failures)
         # Each failure must have check metadata (from the joined benchmark_checks row)
         if failures:
@@ -391,7 +453,9 @@ class TestRunAssessmentRealCheckov:
     )
     def test_run_assessment_stats_updated(self, engine):
         """get_benchmark_stats() must reflect the real assessment."""
-        profile = engine.create_profile(ORG_A, _profile(standard="CIS", target_type="aws"))
+        profile = engine.create_profile(
+            ORG_A, _profile(standard="CIS", target_type="aws")
+        )
         engine.run_assessment(
             ORG_A,
             profile["profile_id"],
@@ -414,20 +478,26 @@ class TestRunAssessmentErrors:
         monkeypatch.setattr("shutil.which", lambda _name: None)
         profile = engine.create_profile(ORG_A, _profile())
         with pytest.raises(ConfigBenchmarkError, match="checkov not installed"):
-            engine.run_assessment(ORG_A, profile["profile_id"], "server-01", target_path="/tmp")
+            engine.run_assessment(
+                ORG_A, profile["profile_id"], "server-01", target_path="/tmp"
+            )
 
     def test_missing_target_path_raises_config_benchmark_error(self, engine):
         """No target_path → ConfigBenchmarkError."""
         profile = engine.create_profile(ORG_A, _profile())
         with pytest.raises(ConfigBenchmarkError):
-            engine.run_assessment(ORG_A, profile["profile_id"], "server-01", target_path=None)
+            engine.run_assessment(
+                ORG_A, profile["profile_id"], "server-01", target_path=None
+            )
 
     def test_nonexistent_target_path_raises_config_benchmark_error(self, engine):
         """Non-existent path → ConfigBenchmarkError."""
         profile = engine.create_profile(ORG_A, _profile())
         with pytest.raises(ConfigBenchmarkError, match="target path not found"):
             engine.run_assessment(
-                ORG_A, profile["profile_id"], "server-01",
+                ORG_A,
+                profile["profile_id"],
+                "server-01",
                 target_path="/tmp/fixops-nonexistent/12345",
             )
 
@@ -438,7 +508,9 @@ class TestRunAssessmentErrors:
         profile = engine.create_profile(ORG_A, _profile())
         with pytest.raises(ConfigBenchmarkError, match="no scannable files"):
             engine.run_assessment(
-                ORG_A, profile["profile_id"], "empty-server",
+                ORG_A,
+                profile["profile_id"],
+                "empty-server",
                 target_path=str(empty_dir),
             )
 
@@ -459,8 +531,12 @@ class TestAssessmentsSeeded:
     def test_get_assessment_with_check_results(self, engine):
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=5)
-        check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])]
-        run = _seed_assessment_result(engine, ORG_A, profile["profile_id"], "server-04", check_ids)
+        check_ids = [
+            c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])
+        ]
+        run = _seed_assessment_result(
+            engine, ORG_A, profile["profile_id"], "server-04", check_ids
+        )
         detail = engine.get_assessment(ORG_A, run["result_id"])
         assert "check_results" in detail
         assert len(detail["check_results"]) == 5
@@ -472,7 +548,9 @@ class TestAssessmentsSeeded:
     def test_list_assessments_all(self, engine):
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=5)
-        check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])]
+        check_ids = [
+            c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])
+        ]
         _seed_assessment_result(engine, ORG_A, profile["profile_id"], "s1", check_ids)
         _seed_assessment_result(engine, ORG_A, profile["profile_id"], "s2", check_ids)
         results = engine.list_assessments(ORG_A)
@@ -494,7 +572,9 @@ class TestAssessmentsSeeded:
     def test_get_failed_checks(self, engine):
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=20)
-        check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])]
+        check_ids = [
+            c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])
+        ]
         run = _seed_assessment_result(
             engine, ORG_A, profile["profile_id"], "server-05", check_ids, pass_rate=0.5
         )
@@ -523,8 +603,12 @@ class TestAssessmentsSeeded:
         """Seeded results have valid score values — sanity check for helper correctness."""
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=10)
-        check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])]
-        run = _seed_assessment_result(engine, ORG_A, profile["profile_id"], "s-score", check_ids)
+        check_ids = [
+            c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])
+        ]
+        run = _seed_assessment_result(
+            engine, ORG_A, profile["profile_id"], "s-score", check_ids
+        )
         detail = engine.get_assessment(ORG_A, run["result_id"])
         assert 0.0 <= detail["score"] <= 100.0
 
@@ -532,16 +616,24 @@ class TestAssessmentsSeeded:
         """Seeded result status is one of the valid engine statuses."""
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=20)
-        check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])]
-        run = _seed_assessment_result(engine, ORG_A, profile["profile_id"], "s-status", check_ids)
+        check_ids = [
+            c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])
+        ]
+        run = _seed_assessment_result(
+            engine, ORG_A, profile["profile_id"], "s-status", check_ids
+        )
         assert run["status"] in ("pass", "fail", "partial")
 
     def test_seeded_result_counts_add_up(self, engine):
         """passed + failed + warnings + not_applicable == total checks inserted."""
         profile = engine.create_profile(ORG_A, _profile())
         _add_checks(engine, ORG_A, profile["profile_id"], count=15)
-        check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])]
-        run = _seed_assessment_result(engine, ORG_A, profile["profile_id"], "s-counts", check_ids)
+        check_ids = [
+            c["check_id"] for c in engine.list_checks(ORG_A, profile["profile_id"])
+        ]
+        run = _seed_assessment_result(
+            engine, ORG_A, profile["profile_id"], "s-counts", check_ids
+        )
         total = run["passed"] + run["failed"] + run["warnings"] + run["not_applicable"]
         assert total == 15
 
@@ -560,7 +652,9 @@ class TestBenchmarkStats:
         assert stats["critical_failures_total"] == 0
 
     def test_stats_reflects_data(self, engine):
-        p = engine.create_profile(ORG_A, _profile(standard="CIS", target_type="linux_server"))
+        p = engine.create_profile(
+            ORG_A, _profile(standard="CIS", target_type="linux_server")
+        )
         _add_checks(engine, ORG_A, p["profile_id"], count=20)
         check_ids = [c["check_id"] for c in engine.list_checks(ORG_A, p["profile_id"])]
         _seed_assessment_result(engine, ORG_A, p["profile_id"], "s1", check_ids)
@@ -612,9 +706,9 @@ class TestConfigBenchmarkRouter:
 
     @pytest.fixture()
     def client(self, tmp_path):
+        from apps.api import config_benchmark_router as cbr
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from apps.api import config_benchmark_router as cbr
 
         # Inject a fresh engine backed by a tmp DB
         fresh_engine = ConfigBenchmarkEngine(db_path=str(tmp_path / "router_test.db"))
@@ -630,7 +724,11 @@ class TestConfigBenchmarkRouter:
         # Create a profile first
         r = client.post(
             "/api/v1/config-benchmark/profiles",
-            json={"name": "Test Profile", "standard": "CIS", "target_type": "linux_server"},
+            json={
+                "name": "Test Profile",
+                "standard": "CIS",
+                "target_type": "linux_server",
+            },
             headers={"X-API-Key": "test"},
         )
         assert r.status_code == 200
@@ -648,14 +746,21 @@ class TestConfigBenchmarkRouter:
         """POST /assess must return 422 when target_path does not exist."""
         r = client.post(
             "/api/v1/config-benchmark/profiles",
-            json={"name": "Test Profile", "standard": "CIS", "target_type": "linux_server"},
+            json={
+                "name": "Test Profile",
+                "standard": "CIS",
+                "target_type": "linux_server",
+            },
             headers={"X-API-Key": "test"},
         )
         profile_id = r.json()["profile_id"]
 
         r2 = client.post(
             f"/api/v1/config-benchmark/profiles/{profile_id}/assess",
-            json={"target_name": "server-01", "target_path": "/tmp/fixops-nonexistent/xyz999"},
+            json={
+                "target_name": "server-01",
+                "target_path": "/tmp/fixops-nonexistent/xyz999",
+            },
             headers={"X-API-Key": "test"},
         )
         assert r2.status_code == 422

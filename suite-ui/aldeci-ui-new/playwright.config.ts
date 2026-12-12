@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const isolated = process.env.ALDECI_LEGACY_FIXTURE === "1";
+
 /**
  * ALdeci E2E Test Configuration
  *
@@ -24,11 +26,12 @@ export default defineConfig({
     ["allure-playwright", { outputFolder: "allure-results", suiteTitle: "ALdeci CTEM+ E2E" }],
   ],
   timeout: 45_000,
-  globalTimeout: 600_000,
+  globalTimeout: isolated ? 1_320_000 : 600_000,
   expect: { timeout: 15_000 },
   use: {
-    baseURL: "http://localhost:5173",
-    trace: "on-first-retry",
+    baseURL: isolated ? "http://localhost:15173" : "http://localhost:5173",
+    // Isolated sign-in exercises real keys. Never put form inputs in a trace.
+    trace: isolated ? "off" : "on-first-retry",
     screenshot: "only-on-failure",
   },
   projects: [
@@ -39,15 +42,17 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "cd ../.. && source .venv/bin/activate 2>/dev/null; OTEL_SDK_DISABLED=true python -m uvicorn apps.api.app:create_app --factory --port 8000",
-      url: "http://localhost:8000/health",
-      reuseExistingServer: true,
-      timeout: 60_000,
+      command: isolated
+        ? 'cd "$FIXOPS_DATA_DIR" && python -m uvicorn apps.api.app:app --host 127.0.0.1 --port 18080'
+        : "cd ../.. && source .venv/bin/activate 2>/dev/null; OTEL_SDK_DISABLED=true python -m uvicorn apps.api.app:create_app --factory --port 8000",
+      url: isolated ? "http://127.0.0.1:18080/health" : "http://localhost:8000/health",
+      reuseExistingServer: !isolated,
+      timeout: isolated ? 180_000 : 60_000,
     },
     {
-      command: "npx vite --port 5173",
-      url: "http://localhost:5173",
-      reuseExistingServer: true,
+      command: isolated ? "VITE_API_URL= npx vite --port 15173 --strictPort" : "npx vite --port 5173",
+      url: isolated ? "http://localhost:15173" : "http://localhost:5173",
+      reuseExistingServer: !isolated,
       timeout: 30_000,
     },
   ],

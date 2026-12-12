@@ -29,14 +29,15 @@ jobs:
           python -m compileall suite-api suite-core suite-attack suite-feeds suite-evidence-risk suite-integrations tests
       - name: API push-ingestion regression
         env:
-          FIXOPS_API_TOKEN: ${{ secrets.FIXOPS_API_TOKEN || 'demo-api-token' }}
-          FIXOPS_JWT_SECRET: ${{ secrets.FIXOPS_JWT_SECRET || 'demo-jwt-secret-for-testing-only-do-not-use-in-production-32chars' }}
-          FIXOPS_MODE: demo
+          FIXOPS_API_TOKEN: ${{ secrets.FIXOPS_API_TOKEN }}
+          FIXOPS_JWT_SECRET: ${{ secrets.FIXOPS_JWT_SECRET }}
+          FIXOPS_MODE: enterprise
           FIXOPS_DISABLE_TELEMETRY: '1'
         run: |
           uvicorn apps.api.app:app --host 0.0.0.0 --port 8000 &
           API_PID=$!
-          sleep 15
+          # The app takes ~45s to boot (500+ routers, migrations); poll, don't guess.
+          for i in $(seq 1 120); do curl -sf http://127.0.0.1:8000/health >/dev/null && break; [ "$i" = 120 ] && { echo "API did not become healthy"; exit 1; }; sleep 2; done
           # Use test fixtures from tests/fixtures/real_world/
           curl -sf -H "X-API-Key: $FIXOPS_API_TOKEN" -F "file=@tests/fixtures/real_world/design.csv;type=text/csv" http://127.0.0.1:8000/inputs/design
           curl -sf -H "X-API-Key: $FIXOPS_API_TOKEN" -F "file=@tests/fixtures/real_world/sbom.cdx.json;type=application/json" http://127.0.0.1:8000/inputs/sbom
@@ -81,7 +82,9 @@ jobs:
           FIXOPS_JWT_SECRET: 'test-jwt-secret-for-ci-testing'
           FIXOPS_MODE: 'enterprise'
           FIXOPS_EVIDENCE_KEY: 'Zz6A0n4P3skS8F6edSxE2xe50Tzw9uQWGWp9JYG1ChE='
-        run: pytest -q --timeout=10
+        # Keep full tracebacks without pytest parsing large source files or
+        # assuming every interrupted Python 3.11 frame has a line number.
+        run: pytest -q --timeout=10 --tb=native
       - name: Comprehensive API smoke tests
         env:
           FIXOPS_DISABLE_TELEMETRY: '1'
@@ -105,7 +108,8 @@ jobs:
           echo "Testing with actual CVEs: Log4Shell, Spring4Shell, ProxyLogon, etc."
           uvicorn apps.api.app:app --host 127.0.0.1 --port 8001 &
           API_PID=$!
-          sleep 10
+          # The app takes ~45s to boot (500+ routers, migrations); poll, don't guess.
+          for i in $(seq 1 120); do curl -sf http://127.0.0.1:8001/health >/dev/null && break; [ "$i" = 120 ] && { echo "API did not become healthy"; exit 1; }; sleep 2; done
           # Upload real-world test fixtures (fail fast on upload errors)
           echo "Uploading design.csv..."
           curl -sf -H "X-API-Key: $FIXOPS_API_TOKEN" -F "file=@tests/fixtures/real_world/design.csv;type=text/csv" http://127.0.0.1:8001/inputs/design

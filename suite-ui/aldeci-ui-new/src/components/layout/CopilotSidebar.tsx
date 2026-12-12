@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { copilotApi } from "@/lib/api";
 import { motion, AnimatePresence } from "framer-motion";
+import { API_BASE_URL } from "@/lib/api-config";
 
 interface Message {
   role: "user" | "assistant";
@@ -66,7 +67,7 @@ export function CopilotSidebar({ onClose }: CopilotSidebarProps) {
     } catch {
       // Fallback to copilot/ask endpoint
       try {
-        const askRes = await fetch((import.meta.env.VITE_API_URL || '') + '/api/v1/copilot/ask', {
+        const askRes = await fetch(API_BASE_URL + '/api/v1/copilot/ask', {
           method: 'POST',
           headers: { 'X-API-Key': import.meta.env.VITE_API_KEY || '', 'Content-Type': 'application/json' },
           body: JSON.stringify({ question: content }),

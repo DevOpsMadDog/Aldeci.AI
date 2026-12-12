@@ -1,6 +1,9 @@
+import "./lib/safe-storage"; // must stay first: guards blocked localStorage
+import "./lib/credential-header"; // mirror X-API-Key into Authorization (proxies strip it)
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, HashRouter } from "react-router-dom";
+import { APP_BASENAME, PORTABLE } from "./lib/app-root";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import App from "./App";
@@ -20,6 +23,7 @@ import "./styles/globals.css";
  * A flag survives that kind of mistake; `git rm` under time pressure does not.
  */
 const USE_LEGACY_UI = import.meta.env.VITE_LEGACY_UI === "1";
+const Router = PORTABLE ? HashRouter : BrowserRouter;
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,12 +38,10 @@ const queryClient = new QueryClient({
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <Router basename={PORTABLE ? undefined : APP_BASENAME || undefined}>
         <AuthProvider>
-          {/* No login gate. The API key comes from configuration — an auth wall
-              between an operator and their own console buys nothing here and
-              costs a step. Real authorization stays in the API, where it is
-              enforced rather than merely displayed. */}
+          {/* Console renders its own SignIn when no credential is present. Real
+              authorization stays in the API, where it is enforced on every request. */}
           {USE_LEGACY_UI ? <App /> : <Console />}
         </AuthProvider>
         <Toaster
@@ -53,7 +55,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             },
           }}
         />
-      </BrowserRouter>
+      </Router>
     </QueryClientProvider>
   </React.StrictMode>
 );

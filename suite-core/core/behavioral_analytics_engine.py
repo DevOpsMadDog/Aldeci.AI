@@ -38,6 +38,7 @@ _DEFAULT_DB = str(
 
 try:
     from core.ml.anomaly_detector import AnomalyDetector as _AnomalyDetector
+
     # Do NOT fit at import time — fitting (even synthetic) runs sklearn IsolationForest
     # which is slow and triggers a side effect that pollutes module load.  The
     # instance is created unfitted here; _get_anomaly_ml() lazily initialises it
@@ -60,22 +61,38 @@ def _get_anomaly_ml() -> "Optional[_AnomalyDetector]":
     if not _anomaly_ml.is_fitted:
         try:
             from core.ml.anomaly_detector import get_anomaly_detector
+
             _anomaly_ml = get_anomaly_detector()
         except Exception:
             pass
     return _anomaly_ml if (_anomaly_ml is not None and _anomaly_ml.is_fitted) else None
 
+
 _VALID_BEHAVIOR_TYPES = {
-    "login_anomaly", "data_access_spike", "privilege_escalation",
-    "lateral_movement", "exfiltration_attempt", "policy_violation",
-    "off_hours_activity", "geo_anomaly",
+    "login_anomaly",
+    "data_access_spike",
+    "privilege_escalation",
+    "lateral_movement",
+    "exfiltration_attempt",
+    "policy_violation",
+    "off_hours_activity",
+    "geo_anomaly",
 }
 _VALID_SEVERITIES = {"critical", "high", "medium", "low"}
 _VALID_BASELINE_TYPES = {
-    "login_hours", "access_volume", "data_transfer",
-    "command_frequency", "location",
+    "login_hours",
+    "access_volume",
+    "data_transfer",
+    "command_frequency",
+    "location",
 }
-_VALID_ALERT_STATUSES = {"new", "investigating", "confirmed", "false_positive", "resolved"}
+_VALID_ALERT_STATUSES = {
+    "new",
+    "investigating",
+    "confirmed",
+    "false_positive",
+    "resolved",
+}
 
 _DDL = """
 PRAGMA journal_mode=WAL;
@@ -135,7 +152,7 @@ _SECRET_FILE_PATTERN = re.compile(
 )
 _BULK_RENAME_THRESHOLD = 50
 _OFF_HOURS_START = 9  # inclusive
-_OFF_HOURS_END = 18   # exclusive — on-hours is [9, 18)
+_OFF_HOURS_END = 18  # exclusive — on-hours is [9, 18)
 
 
 def _now_iso() -> str:
@@ -205,8 +222,15 @@ class BehavioralAnalyticsEngine:
                         """UPDATE ba_baselines
                            SET normal_value = ?, std_deviation = ?, samples_count = ?, updated_at = ?
                            WHERE org_id = ? AND user_id = ? AND baseline_type = ?""",
-                        (normal_value, std_deviation, samples_count, now,
-                         org_id, user_id, baseline_type),
+                        (
+                            normal_value,
+                            std_deviation,
+                            samples_count,
+                            now,
+                            org_id,
+                            user_id,
+                            baseline_type,
+                        ),
                     )
                     row = conn.execute(
                         "SELECT * FROM ba_baselines WHERE org_id = ? AND user_id = ? AND baseline_type = ?",
@@ -319,7 +343,15 @@ class BehavioralAnalyticsEngine:
             try:
                 bus = _get_tg_bus()
                 if bus:
-                    bus.emit("ANOMALY_DETECTED", {"entity_type": "behavioral_anomaly", "entity_id": str(anomaly_id), "org_id": org_id, "source_engine": "behavioral_analytics_engine"})
+                    bus.emit(
+                        "ANOMALY_DETECTED",
+                        {
+                            "entity_type": "behavioral_anomaly",
+                            "entity_id": str(anomaly_id),
+                            "org_id": org_id,
+                            "source_engine": "behavioral_analytics_engine",
+                        },
+                    )
             except Exception:
                 pass  # Event emission should never break the main operation
         return row
@@ -418,30 +450,41 @@ class BehavioralAnalyticsEngine:
                 (org_id, user_id),
             ).fetchone()
 
-        total_anomalies  = row["total_anomalies"]  or 0
-        critical_count   = row["critical_count"]   or 0
-        high_count       = row["high_count"]        or 0
-        open_anomalies   = row["open_anomalies"]    or 0
-        last_anomaly_at  = row["last_anomaly_at"]
+        total_anomalies = row["total_anomalies"] or 0
+        critical_count = row["critical_count"] or 0
+        high_count = row["high_count"] or 0
+        open_anomalies = row["open_anomalies"] or 0
+        last_anomaly_at = row["last_anomaly_at"]
 
-        ml = _get_anomaly_ml()
+        ml = _get_anomaly_ml() if total_anomalies else None
         ml_baseline_source = "not_fitted"
+        count_score = min(total_anomalies * 10, 100)
+        risk_score = count_score
         if ml is not None:
             try:
                 # Map behavioral anomaly counts into scan-finding format for ML
                 findings = (
                     [{"severity": "critical"} for _ in range(critical_count)]
                     + [{"severity": "high"} for _ in range(high_count)]
-                    + [{"severity": "medium"} for _ in range(max(0, open_anomalies - critical_count - high_count))]
+                    + [
+                        {"severity": "medium"}
+                        for _ in range(
+                            max(0, open_anomalies - critical_count - high_count)
+                        )
+                    ]
                 )
                 ml_result = ml.detect(findings)
-                # anomaly_score is -1 (most anomalous) to 1 (most normal); map to 0-100 risk
-                risk_score = round(max(0.0, min(100.0, (1.0 - ml_result.anomaly_score) * 50.0)), 2)
                 ml_baseline_source = ml_result.baseline_source
+                # Only a model trained on this deployment's real history may
+                # override the transparent count-based score; a synthetic
+                # bootstrap is not evidence about this user.
+                if ml_baseline_source == "real_history":
+                    # anomaly_score is -1 (most anomalous) to 1 (most normal); map to 0-100
+                    risk_score = round(
+                        max(0.0, min(100.0, (1.0 - ml_result.anomaly_score) * 50.0)), 2
+                    )
             except Exception:
-                risk_score = min(total_anomalies * 10, 100)
-        else:
-            risk_score = min(total_anomalies * 10, 100)
+                risk_score = count_score
 
         return {
             "user_id": user_id,
@@ -494,6 +537,7 @@ class BehavioralAnalyticsEngine:
             }
         """
         import os as _os_mod  # local import, unused globally
+
         _ = _os_mod  # no-op to silence unused-import checkers
 
         if not author_email:
@@ -550,15 +594,28 @@ class BehavioralAnalyticsEngine:
                 acc = signal_acc["off_hours"]
                 acc["count"] += 1
                 if len(acc["examples"]) < 3:
-                    acc["examples"].append({
-                        "sha": sha, "timestamp": timestamp, "hour": local_hour,
-                    })
+                    acc["examples"].append(
+                        {
+                            "sha": sha,
+                            "timestamp": timestamp,
+                            "hour": local_hour,
+                        }
+                    )
                 import json as _j
-                detected_rows.append((
-                    str(uuid.uuid4()), org_id, author_email, "off_hours",
-                    _j.dumps({"sha": sha, "timestamp": timestamp, "hour": local_hour}),
-                    sha, now,
-                ))
+
+                detected_rows.append(
+                    (
+                        str(uuid.uuid4()),
+                        org_id,
+                        author_email,
+                        "off_hours",
+                        _j.dumps(
+                            {"sha": sha, "timestamp": timestamp, "hour": local_hour}
+                        ),
+                        sha,
+                        now,
+                    )
+                )
 
             # ---- Signal 2: privilege_escalation ----
             priv_matches = [f for f in files if _IAM_PRIV_PATTERN.search(str(f))]
@@ -568,11 +625,18 @@ class BehavioralAnalyticsEngine:
                 if len(acc["examples"]) < 3:
                     acc["examples"].append({"sha": sha, "files": priv_matches[:5]})
                 import json as _j
-                detected_rows.append((
-                    str(uuid.uuid4()), org_id, author_email, "privilege_escalation",
-                    _j.dumps({"sha": sha, "files": priv_matches}),
-                    sha, now,
-                ))
+
+                detected_rows.append(
+                    (
+                        str(uuid.uuid4()),
+                        org_id,
+                        author_email,
+                        "privilege_escalation",
+                        _j.dumps({"sha": sha, "files": priv_matches}),
+                        sha,
+                        now,
+                    )
+                )
 
             # ---- Signal 3: secret_file ----
             secret_matches = [f for f in files if _SECRET_FILE_PATTERN.search(str(f))]
@@ -582,11 +646,18 @@ class BehavioralAnalyticsEngine:
                 if len(acc["examples"]) < 3:
                     acc["examples"].append({"sha": sha, "files": secret_matches[:5]})
                 import json as _j
-                detected_rows.append((
-                    str(uuid.uuid4()), org_id, author_email, "secret_file",
-                    _j.dumps({"sha": sha, "files": secret_matches}),
-                    sha, now,
-                ))
+
+                detected_rows.append(
+                    (
+                        str(uuid.uuid4()),
+                        org_id,
+                        author_email,
+                        "secret_file",
+                        _j.dumps({"sha": sha, "files": secret_matches}),
+                        sha,
+                        now,
+                    )
+                )
 
             # ---- Signal 4: bulk_rename (>50 files) ----
             if len(files) > _BULK_RENAME_THRESHOLD:
@@ -595,11 +666,18 @@ class BehavioralAnalyticsEngine:
                 if len(acc["examples"]) < 3:
                     acc["examples"].append({"sha": sha, "file_count": len(files)})
                 import json as _j
-                detected_rows.append((
-                    str(uuid.uuid4()), org_id, author_email, "bulk_rename",
-                    _j.dumps({"sha": sha, "file_count": len(files)}),
-                    sha, now,
-                ))
+
+                detected_rows.append(
+                    (
+                        str(uuid.uuid4()),
+                        org_id,
+                        author_email,
+                        "bulk_rename",
+                        _j.dumps({"sha": sha, "file_count": len(files)}),
+                        sha,
+                        now,
+                    )
+                )
 
             # ---- Signal 5: force_push ----
             if force_push:
@@ -608,11 +686,18 @@ class BehavioralAnalyticsEngine:
                 if len(acc["examples"]) < 3:
                     acc["examples"].append({"sha": sha})
                 import json as _j
-                detected_rows.append((
-                    str(uuid.uuid4()), org_id, author_email, "force_push",
-                    _j.dumps({"sha": sha}),
-                    sha, now,
-                ))
+
+                detected_rows.append(
+                    (
+                        str(uuid.uuid4()),
+                        org_id,
+                        author_email,
+                        "force_push",
+                        _j.dumps({"sha": sha}),
+                        sha,
+                        now,
+                    )
+                )
 
         # Persist rows (INSERT OR IGNORE on UNIQUE)
         if detected_rows:
@@ -630,11 +715,13 @@ class BehavioralAnalyticsEngine:
         risk_delta = 0.0
         for sig_type, acc in signal_acc.items():
             if acc["count"] > 0:
-                signals_out.append({
-                    "type": sig_type,
-                    "count": acc["count"],
-                    "examples": acc["examples"],
-                })
+                signals_out.append(
+                    {
+                        "type": sig_type,
+                        "count": acc["count"],
+                        "examples": acc["examples"],
+                    }
+                )
                 risk_delta += _weights[sig_type] * acc["count"]
 
         # Cap risk_score_delta at 100
@@ -645,13 +732,16 @@ class BehavioralAnalyticsEngine:
             try:
                 bus = _get_tg_bus()
                 if bus:
-                    bus.emit("ANOMALY_DETECTED", {
-                        "entity_type": "scm_commit_signals",
-                        "entity_id": author_email,
-                        "org_id": org_id,
-                        "source_engine": "behavioral_analytics_engine",
-                        "signal_count": sum(s["count"] for s in signals_out),
-                    })
+                    bus.emit(
+                        "ANOMALY_DETECTED",
+                        {
+                            "entity_type": "scm_commit_signals",
+                            "entity_id": author_email,
+                            "org_id": org_id,
+                            "source_engine": "behavioral_analytics_engine",
+                            "signal_count": sum(s["count"] for s in signals_out),
+                        },
+                    )
             except Exception:
                 pass
 
@@ -703,7 +793,9 @@ class BehavioralAnalyticsEngine:
                 "SELECT COUNT(*) FROM ba_anomalies WHERE org_id = ? AND status = 'false_positive'",
                 (org_id,),
             ).fetchone()[0]
-            false_positive_rate = (fp_count / total_anomalies * 100) if total_anomalies > 0 else 0.0
+            false_positive_rate = (
+                (fp_count / total_anomalies * 100) if total_anomalies > 0 else 0.0
+            )
 
         return {
             "total_users_monitored": total_users_monitored,

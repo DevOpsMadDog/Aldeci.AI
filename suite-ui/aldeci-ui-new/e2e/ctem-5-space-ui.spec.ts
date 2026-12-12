@@ -16,6 +16,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { PERSONAS, injectAuth } from "./helpers/auth";
+import { signInLegacy } from "./helpers/sign-in-legacy";
 
 const admin = PERSONAS.find((p) => p.role === "admin")!;
 
@@ -248,13 +249,14 @@ test.describe("Auth Flows", () => {
 });
 
 // ═══════════════════════════════════════════════
-// RBAC: Developer Persona Restrictions
+// RBAC: Developer Persona Restrictions (legacy BrowserRouter, VITE_LEGACY_UI=1)
 // ═══════════════════════════════════════════════
 
 test.describe("RBAC: Developer Cannot Access Admin Pages", () => {
-  const dev = PERSONAS.find((p) => p.role === "developer")!;
-
   const RESTRICTED = [
+    { route: "/admin/users", label: "current user administration" },
+    { route: "/admin/api-keys", label: "current API key administration" },
+    { route: "/brain/neural", label: "current analysis workspace" },
     { route: "/validate/mpte", label: "MPTE Console" },
     { route: "/validate/simulation", label: "Attack Simulation" },
     { route: "/validate/fail", label: "FAIL Engine" },
@@ -263,14 +265,16 @@ test.describe("RBAC: Developer Cannot Access Admin Pages", () => {
     { route: "/ai/brain", label: "Brain Pipeline" },
   ];
 
-  for (const pg of RESTRICTED) {
-    test(`Developer blocked from ${pg.label}`, async ({ page }) => {
-      await injectAuth(page, dev);
-      await page.goto(`/#${pg.route}`, { waitUntil: "domcontentloaded" });
-      const main = page.locator("main, body");
-      await expect(main.first()).toBeVisible({ timeout: 20_000 });
-      const text = await page.locator("body").textContent();
-      expect(text).toContain("Access Denied");
+  for (const { route, label } of RESTRICTED) {
+    test(`Developer blocked from ${label}`, async ({ page }) => {
+      await signInLegacy(page, "developer");
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+
+      // A login redirect, a retired path's 404 or a different workspace page
+      // must never count as the explicit denial for this deep link.
+      await expect(page.getByRole("heading", { name: /^Access denied$/i })).toBeVisible();
+      await expect(page).toHaveURL(route);
+      await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toHaveCount(0);
     });
   }
 });

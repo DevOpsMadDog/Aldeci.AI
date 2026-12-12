@@ -66,7 +66,6 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   console.log("\n🔐 ALdeci CTEM+ E2E — Global Setup");
   console.log("═".repeat(50));
   console.log(`  API Base: ${API_BASE}`);
-  console.log(`  Token:    ${API_TOKEN.slice(0, 12)}...${API_TOKEN.slice(-6)}`);
   console.log("");
 
   // 1. Wait for backend health
@@ -77,4 +76,3 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
 
   console.log("\n✅ Global setup complete — starting tests\n");
 }
-

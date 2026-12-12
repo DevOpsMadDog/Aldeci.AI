@@ -1,15 +1,14 @@
+import { resolveApiBase } from "@/lib/app-root";
 /**
  * The console's only door to the API.
  *
- * No login screen. The key comes from configuration, not from a form — this
- * build is for demonstration and single-tenant operation, where an auth wall
- * between the operator and their own console buys nothing and costs a step.
+ * SignIn establishes the session. Resolve its credential per request.
  *
  * Two rules this module exists to enforce:
  *
  * 1. A failed call NEVER degrades into fabricated data. It returns an error the
  *    screen must render as an error. Every prior generation of this UI grew
- *    `?? MOCK_DATA` fallbacks that turned an outage into a plausible-looking
+ *    hard-coded fallback values that turned an outage into a plausible-looking
  *    dashboard, which is worse than a blank one because nobody investigates it.
  * 2. Empty is reported as EMPTY, not as zero. "No findings yet" and "0 findings"
  *    look identical on screen and mean completely different things — one is an
@@ -47,9 +46,8 @@ function envOr(value: unknown, fallback: string): string {
  *
  * The API serves this SPA, so its origin IS the API origin.
  */
-const API_BASE = envOr(
-  import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL,
-  typeof window !== "undefined" ? window.location.origin : "",
+const API_BASE = resolveApiBase(
+  envOr(import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL, ""),
 );
 /**
  * RESOLVED AT REQUEST TIME, not at module load.
@@ -185,7 +183,7 @@ export async function apiGet<T = unknown>(path: string): Promise<Result<T>> {
   } catch (err) {
     const message =
       err instanceof TypeError
-        ? `Could not reach the API at ${API_BASE}. Is it running?`
+        ? "Could not reach the API. Check your connection and retry."
         : String(err);
     return { state: "error", data: null, error: message, source: path };
   }

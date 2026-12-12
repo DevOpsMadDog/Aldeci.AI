@@ -1,11 +1,26 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
+import { parsePortfolio } from './src/console/configured-assets';
 
 export default defineConfig({
-  base: '/',
-  plugins: [react(), tailwindcss()],
+  // VITE_BASE=./ for sub-path / reverse-proxy deployments (see src/lib/app-root.ts)
+  base: process.env.VITE_BASE || '/',
+  plugins: [
+    {
+      name: 'prevent-embedded-credentials',
+      apply: 'build',
+      config(_, { mode }) {
+        parsePortfolio(loadEnv(mode, process.cwd(), 'VITE_PORTFOLIO_ASSETS').VITE_PORTFOLIO_ASSETS);
+        if (loadEnv(mode, process.cwd(), 'VITE_API_KEY').VITE_API_KEY?.trim()) {
+          throw new Error('Do not embed an API key in a browser build. Use ALDECI sign-in.');
+        }
+      },
+    },
+    react(),
+    tailwindcss(),
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -66,7 +81,10 @@ export default defineConfig({
       // Match only real API paths ("/api/v1/..."). A bare "/api" prefix also
       // swallows SPA routes that merely start with "api" (e.g. "/api-security",
       // "/api-discovery"), proxying them to the backend and breaking them in dev.
-      "^/api/": { target: "http://localhost:8000", changeOrigin: true },
+      "^/api/": {
+        target: process.env.ALDECI_LEGACY_FIXTURE === "1" ? "http://127.0.0.1:18080" : "http://localhost:8000",
+        changeOrigin: true,
+      },
     },
   },
 });

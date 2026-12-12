@@ -5,34 +5,29 @@
 
 from __future__ import annotations
 
-import os
 import pytest
 from fastapi.testclient import TestClient
 
-from apps.api.app import create_app
-
-_TEST_TOKEN = "scm-test-token-abc"
-
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory, monkeypatch_session=None):
-    tmp = tmp_path_factory.mktemp("scm_router")
-    db_path = str(tmp / "access_anomaly_scm_test.db")
-
-    # Set token env before importing auth_deps resolves tokens per-request
-    os.environ["FIXOPS_API_TOKEN"] = _TEST_TOKEN
-
-    # Patch engine to use isolated tmp DB
+def client(tmp_path_factory):
+    """Minimal app with only the access-anomaly router (full app build exceeded
+    the 10s budget). Auth is overridden on the router's own dependency objects;
+    enforcement is covered by the auth suites."""
     import apps.api.access_anomaly_router as _mod
     from core.access_anomaly_engine import AccessAnomalyEngine
+    from fastapi import FastAPI
 
-    _mod._engine = AccessAnomalyEngine(db_path=db_path)
-
-    app = create_app()
-    yield TestClient(app, headers={"X-API-Key": _TEST_TOKEN})
-
-    # Cleanup
-    os.environ.pop("FIXOPS_API_TOKEN", None)
+    tmp = tmp_path_factory.mktemp("scm_router")
+    _mod._engine = AccessAnomalyEngine(db_path=str(tmp / "access_anomaly_scm_test.db"))
+    app = FastAPI()
+    app.include_router(_mod.router)
+    for dep in _mod.router.dependencies:
+        app.dependency_overrides[dep.dependency] = lambda: {
+            "sub": "test",
+            "org_id": ORG,
+        }
+    yield TestClient(app)
     _mod._engine = None
 
 

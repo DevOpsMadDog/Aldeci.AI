@@ -33,7 +33,6 @@ sys.path.insert(0, "suite-core")
 sys.path.insert(0, "suite-api")
 
 from core.upgrade_path_resolver_engine import (  # noqa: E402
-    EcosystemAdapter,
     MavenAdapter,
     NpmAdapter,
     PypiAdapter,
@@ -41,7 +40,6 @@ from core.upgrade_path_resolver_engine import (  # noqa: E402
     compare_versions,
     parse_purl,
 )
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -120,9 +118,7 @@ def test_parse_purl_pypi():
 
 
 def test_parse_purl_maven_group_artifact():
-    out = parse_purl(
-        "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.0"
-    )
+    out = parse_purl("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.0")
     assert out["ecosystem"] == "maven"
     assert out["name"] == "org.apache.logging.log4j/log4j-core"
     assert out["version"] == "2.14.0"
@@ -168,10 +164,10 @@ def test_pypi_adapter_lists_requests_versions():
     assert "2.31.0" in vers
 
 
+@pytest.mark.requires_network
+@pytest.mark.timeout(90)
 def test_maven_adapter_lists_log4j_versions():
-    versions = MavenAdapter().list_versions(
-        "org.apache.logging.log4j/log4j-core"
-    )
+    versions = MavenAdapter().list_versions("org.apache.logging.log4j/log4j-core")
     vers = [v[0] for v in versions]
     assert "2.15.0" in vers
     assert "2.17.1" in vers
@@ -307,9 +303,7 @@ def test_resolve_patch_bump_risk_low(engine):
 
 def test_resolve_empty_cve_ids_raises(engine):
     with pytest.raises(ValueError):
-        engine.resolve_upgrade(
-            org_id="o1", purl="pkg:npm/lodash@4.17.19", cve_ids=[]
-        )
+        engine.resolve_upgrade(org_id="o1", purl="pkg:npm/lodash@4.17.19", cve_ids=[])
 
 
 def test_resolve_missing_current_version_raises(engine):

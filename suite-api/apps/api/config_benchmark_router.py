@@ -54,7 +54,9 @@ def _get_engine():
 
 class ProfileRequest(BaseModel):
     name: str = Field(..., min_length=1)
-    standard: str = Field("CIS", pattern="^(CIS|DISA_STIG|NIST_800_53|PCI_DSS_HW|custom)$")
+    standard: str = Field(
+        "CIS", pattern="^(CIS|DISA_STIG|NIST_800_53|PCI_DSS_HW|custom)$"
+    )
     target_type: str = Field(
         "linux_server",
         pattern="^(linux_server|windows_server|network_device|kubernetes|docker|aws|azure)$",
@@ -131,7 +133,9 @@ async def list_checks(
     return _get_engine().list_checks(org_id, profile_id, severity=severity)
 
 
-@router.post("/profiles/{profile_id}/assess", summary="Run assessment against a profile")
+@router.post(
+    "/profiles/{profile_id}/assess", summary="Run assessment against a profile"
+)
 async def run_assessment(
     profile_id: str,
     body: AssessRequest,
@@ -151,6 +155,10 @@ async def run_assessment(
         )
     except ConfigBenchmarkError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    except ValueError as exc:
+        # Path outside the scanner allowlist, unknown profile: the caller's
+        # input, not a server fault. Was surfacing as a 500.
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"data": result, "_data_source": _DATA_SOURCE}
 
 
@@ -162,7 +170,9 @@ async def list_assessments(
     return _get_engine().list_assessments(org_id, profile_id=profile_id)
 
 
-@router.get("/assessments/{result_id}", summary="Get assessment detail with check results")
+@router.get(
+    "/assessments/{result_id}", summary="Get assessment detail with check results"
+)
 async def get_assessment(
     result_id: str,
     org_id: str = Depends(get_org_id),
@@ -173,7 +183,9 @@ async def get_assessment(
     return result
 
 
-@router.get("/assessments/{result_id}/failures", summary="List failed checks for an assessment")
+@router.get(
+    "/assessments/{result_id}/failures", summary="List failed checks for an assessment"
+)
 async def get_failed_checks(
     result_id: str,
     org_id: str = Depends(get_org_id),

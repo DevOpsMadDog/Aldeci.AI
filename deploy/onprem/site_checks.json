@@ -1,0 +1,68 @@
+[
+  {
+    "id": "inventory",
+    "check": "Observed handoff complements the existing inventory tool",
+    "pass_when": "The customer matches a local record to its source, sees the approved rule evaluate the inventory and confirms no edits were needed in the source system.",
+    "retain": "Source and record references, approval and handoff times, witness role."
+  },
+  {
+    "id": "independent_review",
+    "check": "Distinct named proposer and approver for the active version",
+    "pass_when": "Author and reviewer IDs differ, the review has a recorded reason, the rule is active and the ledger chain verifies. The author cannot approve their own proposal.",
+    "retain": "Approved version, reviewer and author IDs, decision time, reason and ledger head."
+  },
+  {
+    "id": "correction",
+    "check": "Business owner verifies missing and corrected assignments",
+    "pass_when": "With other inputs fixed, before and after exports share an approved baseline. The current gap count falls by the number of corrected assignments and records remain open.",
+    "retain": "Both exports, change record, approved rule digest and dated owner sign-off."
+  },
+  {
+    "id": "accessibility",
+    "check": "Keyboard-only metadata review at 375 CSS pixels",
+    "pass_when": "At 375 px, a reviewer can reach the workflow, pending proposal, preview, reason and both decision controls by keyboard with visible focus, no trap and no page overflow.",
+    "retain": "Browser version, focus-order notes and redacted screenshot."
+  },
+  {
+    "id": "restart",
+    "check": "Named accounts and approvals survive a service restart",
+    "pass_when": "After restart each pilot account signs in, the replacement password works, setup remains closed and the approval count and ledger head match the pre-restart values.",
+    "retain": "Pre/post counts, role checks and ledger digest. Never retain passwords or keys."
+  },
+  {
+    "id": "recovery",
+    "check": "Recovery to a distinct approved Linux host with data match",
+    "pass_when": "On a separate host, the restored databases pass integrity checks. Counts, policy and snapshot digests and gate decision match the baseline. Console starts offline.",
+    "retain": "Host references, approved backup digest, comparisons, restore time and sign-off."
+  },
+  {
+    "id": "rollback",
+    "check": "Upgrade and roll back on copies without altering the original",
+    "pass_when": "Upgrade a copy. Recover the pre-upgrade state with the matching approved image. Original data is unchanged; integrity checks, approvals and gate decision match baseline.",
+    "retain": "Image and archive digests, integrity checks, approval comparison and times."
+  },
+  {
+    "id": "soak",
+    "check": "72 continuous hours under agreed offline workload",
+    "pass_when": "Every minute has a passing local report for 72 hours, with no restarts or lock errors. Recorded throughput, latency and memory meet the site's pre-agreed limits.",
+    "retain": "Workload and limits, soak journal, timing, memory, restart and database records."
+  },
+  {
+    "id": "isolation",
+    "check": "Site-approved offline operation with no unintended egress",
+    "pass_when": "The site owner signs off on isolation and controls. Independent records for the host and browser show no unintended outbound connections at cold start or during the soak.",
+    "retain": "Site controls review, egress evidence, observation window and approval."
+  },
+  {
+    "id": "pilot",
+    "check": "Customer signs off on a real pilot handoff",
+    "pass_when": "A named customer approver verifies the expected ready or blocked decision for a real pilot inventory under the approved policy and records the business outcome.",
+    "retain": "Signed decision, rule digest, inventory digest and date."
+  },
+  {
+    "id": "support",
+    "check": "Buyer and supplier agree to operating and maintenance terms",
+    "pass_when": "Both parties sign the support hours and response targets, maintenance window, backup ownership, retention and recovery objectives.",
+    "retain": "Signed operating agreement with responsible roles and date, kept on site."
+  }
+]
