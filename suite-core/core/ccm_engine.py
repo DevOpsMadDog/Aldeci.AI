@@ -191,7 +191,9 @@ class CCMEngine:
         """Register a new security control."""
         framework = data.get("framework", "NIST")
         if framework not in _VALID_FRAMEWORKS:
-            raise ValueError(f"Invalid framework '{framework}'. Valid: {_VALID_FRAMEWORKS}")
+            raise ValueError(
+                f"Invalid framework '{framework}'. Valid: {_VALID_FRAMEWORKS}"
+            )
         control_type = data.get("control_type", "detective")
         if control_type not in _VALID_CONTROL_TYPES:
             raise ValueError(f"Invalid control_type '{control_type}'")
@@ -227,7 +229,14 @@ class CCMEngine:
             try:
                 _bus = _get_tg_bus()
                 if _bus:
-                    _bus.emit("ENTITY_UPDATED", {"entity_type": "ccm", "org_id": org_id, "source_engine": "ccm"})
+                    _bus.emit(
+                        "ENTITY_UPDATED",
+                        {
+                            "entity_type": "ccm",
+                            "org_id": org_id,
+                            "source_engine": "ccm",
+                        },
+                    )
             except Exception:
                 pass
 
@@ -261,7 +270,9 @@ class CCMEngine:
     # Tests
     # ------------------------------------------------------------------
 
-    def add_test(self, org_id: str, control_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    def add_test(
+        self, org_id: str, control_id: str, data: Dict[str, Any]
+    ) -> Dict[str, Any]:
         """Add a test definition to a control."""
         # Verify control belongs to org
         with self._lock:
@@ -382,9 +393,9 @@ class CCMEngine:
         ValueError
             test_id not found for org_id.
         """
-        # --- Guard: conftest must be installed
-        conftest_bin = self._find_conftest()
-
+        # Caller errors (bad input, unknown test) are reported before the
+        # environment check, so the API tells the user what *they* got wrong
+        # even on a node without conftest.
         # --- Guard: input_path must be supplied and exist
         if not input_path:
             raise CCMError(
@@ -418,19 +429,27 @@ class CCMEngine:
         if not row:
             raise ValueError(f"Test '{test_id}' not found for org '{org_id}'")
 
+        # --- Guard: conftest must be installed
+        conftest_bin = self._find_conftest()
+
         # --- Build conftest command
         cmd = [
             conftest_bin,
             "test",
             str(ip),
-            "--policy", str(pp),
-            "-o", "json",
+            "--policy",
+            str(pp),
+            "-o",
+            "json",
             "--no-color",
         ]
 
         _logger.info(
             "ccm: running conftest on %s with policy %s (org=%s, test_id=%s)",
-            input_path, policy_path, org_id, test_id,
+            input_path,
+            policy_path,
+            org_id,
+            test_id,
         )
 
         # --- Execute conftest
@@ -466,11 +485,11 @@ class CCMEngine:
 
         # --- Parse JSON output
         try:
-            successes, failure_count, failure_msgs = self._parse_conftest_output(raw_output)
+            successes, failure_count, failure_msgs = self._parse_conftest_output(
+                raw_output
+            )
         except (json.JSONDecodeError, KeyError, TypeError) as exc:
-            raise CCMError(
-                f"failed to parse conftest JSON output: {exc}"
-            ) from exc
+            raise CCMError(f"failed to parse conftest JSON output: {exc}") from exc
 
         new_status = "passing" if failure_count == 0 else "failing"
 
@@ -480,18 +499,20 @@ class CCMEngine:
         delta = _FREQUENCY_DELTA.get(frequency, timedelta(days=30))
         next_run_str = (now_dt + delta).isoformat()
 
-        evidence_snapshot = json.dumps({
-            "test_name": row["test_name"],
-            "status": new_status,
-            "run_at": now_str,
-            "expected_result": row["expected_result"],
-            "input_path": str(ip),
-            "policy_path": str(pp),
-            "successes": successes,
-            "failure_count": failure_count,
-            "failures": failure_msgs,
-            "conftest_exit_code": proc.returncode,
-        })
+        evidence_snapshot = json.dumps(
+            {
+                "test_name": row["test_name"],
+                "status": new_status,
+                "run_at": now_str,
+                "expected_result": row["expected_result"],
+                "input_path": str(ip),
+                "policy_path": str(pp),
+                "successes": successes,
+                "failure_count": failure_count,
+                "failures": failure_msgs,
+                "conftest_exit_code": proc.returncode,
+            }
+        )
 
         with self._lock:
             with self._conn() as conn:
@@ -517,20 +538,27 @@ class CCMEngine:
 
         _logger.info(
             "ccm: test %s → %s (successes=%d failures=%d, org=%s)",
-            test_id, new_status, successes, failure_count, org_id,
+            test_id,
+            new_status,
+            successes,
+            failure_count,
+            org_id,
         )
 
         if _get_tg_bus:
             try:
                 _bus = _get_tg_bus()
                 if _bus:
-                    _bus.emit("CONTROL_TESTED", {
-                        "entity_type": "ccm",
-                        "org_id": org_id,
-                        "test_id": test_id,
-                        "status": new_status,
-                        "source_engine": "ccm",
-                    })
+                    _bus.emit(
+                        "CONTROL_TESTED",
+                        {
+                            "entity_type": "ccm",
+                            "org_id": org_id,
+                            "test_id": test_id,
+                            "status": new_status,
+                            "source_engine": "ccm",
+                        },
+                    )
             except Exception:
                 pass
 
@@ -707,7 +735,9 @@ class CCMEngine:
 
         total_tests = pass_row["total_tests"] if pass_row else 0
         passing_tests = pass_row["passing_tests"] if pass_row else 0
-        overall_pass_rate = (passing_tests / total_tests * 100.0) if total_tests > 0 else 0.0
+        overall_pass_rate = (
+            (passing_tests / total_tests * 100.0) if total_tests > 0 else 0.0
+        )
 
         return {
             "total_controls": total_controls,
