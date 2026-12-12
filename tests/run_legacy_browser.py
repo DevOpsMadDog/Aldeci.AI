@@ -42,6 +42,7 @@ def main():
             PYTHONUSERBASE=os.environ.get("PYTHONUSERBASE", str(home / ".local")),
             PYTHONPATH=os.pathsep.join(str(ROOT / s) for s in SUITES),
             FIXOPS_DATA_DIR=str(data),
+            TRUSTGRAPH_EVENT_BUS_DB=str(data / "event_bus_queue.db"),
             ALDECI_DATA_ROOT=str(data),
             FIXOPS_DATA_ROOT_ALLOWLIST=str(data),
             FIXOPS_USERS_DB=str(data / "users.db"),
@@ -62,21 +63,39 @@ def main():
             VITE_DEV_AUTH_BYPASS="0",
             VITE_API_KEY="",
         )
-        sys.path.insert(0, str(ROOT / "suite-core"))
-        from core.key_manager import KeyManager
-
-        manager = KeyManager(str(data / "key_management.db"))
-        for role, scopes in (
-            ("admin", ["admin:all"]),
-            ("developer", ["read:findings"]),
-        ):
-            _, key = manager.create_key(
-                "local-qa-" + role, "Local browser QA", role=role, scopes=scopes
-            )
-            env["ALDECI_E2E_" + role.upper() + "_KEY"] = key
+        # Importing KeyManager can initialize the process-wide TrustGraph
+        # queue. Start a fresh interpreter inside the private environment so
+        # neither imports nor relative SQLite paths touch the caller's store.
         return subprocess.call(
-            ["node_modules/.bin/playwright", "test", *sys.argv[1:]], cwd=UI, env=env
+            [
+                sys.executable,
+                "-c",
+                "from tests.run_legacy_browser import _launch; _launch()",
+                *sys.argv[1:],
+            ],
+            cwd=data,
+            env=env,
         )
+
+
+def _launch():
+    from core.key_manager import KeyManager
+
+    manager = KeyManager(str(Path(os.environ["FIXOPS_DATA_DIR"]) / "key_management.db"))
+    env = os.environ.copy()
+    for role, scopes in (
+        ("admin", ["admin:all"]),
+        ("developer", ["read:findings"]),
+    ):
+        _, key = manager.create_key(
+            "local-qa-" + role, "Local browser QA", role=role, scopes=scopes
+        )
+        env["ALDECI_E2E_" + role.upper() + "_KEY"] = key
+
+    # Replace the setup process so no SQLite handles outlive the fixture.
+    os.chdir(UI)
+    playwright = "node_modules/.bin/playwright"
+    os.execve(playwright, [playwright, "test", *sys.argv[1:]], env)
 
 
 if __name__ == "__main__":

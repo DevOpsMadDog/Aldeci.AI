@@ -145,7 +145,7 @@ export function LineageScreen() {
       {!loading && !data && <section className="al-surface lm-empty" role="alert">
         <h2>Could not load the evidence map.</h2>
         <p>Check your connection and access to this tenant, then refresh. No group is available for export.</p>
-        <button className="al-control" onClick={() => reload()}>Try again</button>
+        <button className="al-control" onClick={() => reload(offset)}>Try again</button>
       </section>}
       {data && !selected && <section className="al-surface lm-empty">
         <h2>{data.groups ? "This page is no longer available" : "No matching records"}</h2>

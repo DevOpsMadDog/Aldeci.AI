@@ -507,7 +507,7 @@ function Restricted({ children, adminOnly = false }: { children: React.ReactNode
       roles={adminOnly ? ["admin"] : ["admin", "security_analyst"]}
       fallback={
         <section className="mx-auto max-w-lg p-8" aria-labelledby="denied-title">
-          <h1 className="text-2xl font-semibold" id="denied-title">Access denied</h1>
+          <h1 className="text-2xl font-semibold" id="denied-title">Access Denied</h1>
           <p className="my-4">Your role does not include this page. Contact your administrator if you need access.</p>
           <Link className="underline" to="/executive">Return to dashboard</Link>
         </section>

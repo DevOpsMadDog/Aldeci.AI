@@ -238,7 +238,7 @@
   font-size: 13px;
   font-weight: 500;
 }
-.al-control:enabled:hover {
+.al-control:enabled:hover:where(:not([aria-disabled="true"])) {
   background: #192a39;
   border-color: #526980;
 }

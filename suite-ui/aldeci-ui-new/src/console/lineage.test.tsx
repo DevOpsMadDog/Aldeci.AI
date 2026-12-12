@@ -71,6 +71,35 @@ describe("Evidence map", () => {
     expect(get).toHaveBeenLastCalledWith(first);
   });
 
+  it("retries a failed second page with the same submitted search and owner filter", async () => {
+    const user = userEvent.setup();
+    const unassigned = (offset: number) => {
+      const data = page(offset);
+      return response({
+        ...data, owners: 0, unassigned: data.total, rows: data.rows.map(r => ({ ...r, owner: null })),
+      });
+    };
+    get.mockResolvedValueOnce(response(page(0))).mockResolvedValueOnce(response(page(0)))
+      .mockResolvedValueOnce(unassigned(0))
+      .mockResolvedValueOnce({ state: "error", source: endpoint, error: "Unavailable", data: null })
+      .mockResolvedValueOnce(unassigned(25));
+    render(<LineageScreen />);
+    await screen.findAllByText("Account 1");
+    await user.type(search(), "Account{Enter}");
+    await user.click(screen.getByRole("checkbox", { name: "Unassigned only" }));
+    await user.click(button("Next"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the evidence map.");
+    expectNoExport();
+    const second = endpoint + "?limit=25&offset=25&q=Account&unassigned=true";
+    expect(get).toHaveBeenLastCalledWith(second);
+    await user.click(button("Try again"));
+    expect(get).toHaveBeenLastCalledWith(second);
+    expect(get).toHaveBeenCalledTimes(5);
+    expect(await screen.findByText("Page 2 of 2")).toBeVisible();
+    expect(selected().getByText("Account 26")).toBeVisible();
+    expect(button("Export selected group")).toBeEnabled();
+  });
+
   it("selects a different group locally and opens the available tenant rules view", async () => {
     const user = userEvent.setup();
     const go = vi.fn();
