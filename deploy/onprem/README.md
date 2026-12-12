@@ -7,8 +7,10 @@ API. The runtime needs no image registry, hosted database or cloud model.
 
 ## Prepare the host
 
-Use Linux with a local Docker Engine, Docker Compose v2 supporting
-`pull_policy: never` and `up --wait`, Bash and curl. Reserve host port 8000.
+Use native Linux with a local Docker Engine and a host-reachable private bridge,
+Docker Compose v2 supporting `pull_policy: never` and `up --wait`, Bash, curl
+and the site-approved socat package. Reserve host loopback port 8000.
+Docker Desktop and rootless setups without host bridge access are not supported.
 Transfer this directory and an approved image archive for the host architecture
 through your offline release process. Verify the archive against the release
 manifest before loading it. If the image is already loaded, skip this command:
@@ -32,12 +34,20 @@ variables. The commands below ignore implicit `.env` files.
 
 ## Start and verify
 
-Run from this directory in a shell with the three variables exported:
+Run from this directory with the three variables exported and no conflicting
+Compose project overrides. Run the launcher in the foreground under a local
+service supervisor or in its own terminal:
 
 ```sh
-./preflight.sh
-docker compose --env-file /dev/null -f compose.yml up -d --no-build --pull never --wait --wait-timeout 270
-docker compose --env-file /dev/null -f compose.yml ps
+./serve-local.sh
+```
+
+The launcher runs preflight, starts the preloaded image, confirms that there
+is exactly one internal network and checks the host-to-container health path.
+It then starts a foreground loopback-only listener, without inheriting the
+operator credentials. In another terminal, verify the browser-facing path:
+
+```sh
 curl -fsS http://127.0.0.1:8000/health
 ```
 
@@ -47,9 +57,10 @@ verify image provenance, UI contents, port availability or disk capacity.
 Allow up to three minutes for cold startup. Expect `status: healthy` and
 `service: aldeci-api` in the JSON response. This is a liveness check, not a
 data integrity or feature test. Open [Aldeci](http://127.0.0.1:8000/) on
-the same host to confirm that the UI loads. If the host cannot connect,
-check the local Engine's support for publishing ports on internal bridges.
-Do not add an outbound network to work around a failed check.
+the same host to confirm that the UI loads. The container does not publish
+ports: the host listener connects to its private bridge address. If the host
+cannot connect, check local bridge routing and the host firewall. Do not add
+an outbound network to work around a failed check.
 
 ## Data and limits
 
@@ -60,19 +71,24 @@ a substitute for a complete service restore.
 
 The local Compose volume `aldeci-onprem_state` backs `/app/data` and its
 legacy alias `/app/.fixops_data`. Keep the same Compose project name on
-restart. To stop before backing up or upgrading:
+restart. Stop the foreground listener first (Ctrl+C or stop its supervisor);
+it does not stop the container. Then, with the same operator environment:
 
 ```sh
-docker compose --env-file /dev/null -f compose.yml down
+docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml down
 ```
 
+Restart the launcher after any container or network replacement so it uses
+the current private address. Never leave a listener running across replacement.
 Do not use `down -v` or prune the volume. Back up the entire stopped volume
 with ownership preserved, and protect the credentials separately. Test restores
 with the matching image and credentials before upgrading. Files outside those
 mounts are not durable.
 
-This is a single-worker, local SQLite deployment, not HA. Port 8000 is
-loopback-only HTTP. The container uses one internal bridge, enforced offline
+This is a single-worker, local SQLite deployment, not HA. The host listener is
+loopback-only HTTP. Limit bridge access to the trusted host, do not attach
+other services, and do not enable IP forwarding to this bridge from the LAN.
+The container uses one internal bridge, enforced offline
 mode, disabled telemetry and no demo seeder. No live feeds, hosted integrations,
 model downloads or automatic updates are provided. Supply offline assets and
 replacement images through your site process. The Compose network does not

@@ -252,6 +252,22 @@ class TestDockerCompose:
 class TestSeedDemoData:
     """The root image uses scripts/, not the legacy docker/ entrypoint."""
 
+    def test_offline_runtime_uses_one_isolated_bridge_and_host_loopback(self):
+        folder = REPO_ROOT / "deploy/onprem"
+        stack = yaml.safe_load(_read(folder / "compose.yml"))
+        service = stack["services"]["aldeci"]
+        assert service["networks"] == ["local"]
+        assert stack["networks"]["local"]["internal"] is True
+        assert "ports" not in service and "network_mode" not in service
+        assert service["pull_policy"] == "never"
+        assert service["environment"]["FIXOPS_AIRGAP_MODE"] == "enforced"
+        for script in ("preflight.sh", "serve-local.sh"):
+            assert (folder / script).stat().st_mode & stat.S_IXUSR
+            subprocess.run(["bash", "-n", str(folder / script)], check=True)
+        launcher = _read(folder / "serve-local.sh")
+        assert "TCP4-LISTEN:8000,bind=127.0.0.1" in launcher
+        assert "exec env -i" in launcher
+
     def test_production_image_starts_api_only(self):
         dockerfile = _read(REPO_ROOT / "Dockerfile")
         entrypoint = "scripts/docker-entrypoint.sh"

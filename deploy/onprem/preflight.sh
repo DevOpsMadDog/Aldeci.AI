@@ -19,6 +19,8 @@ done
     fail 'Supply different values for FIXOPS_API_TOKEN and FIXOPS_JWT_SECRET.'
 
 command -v docker >/dev/null || fail 'Install Docker Engine and the Compose plugin.'
+command -v socat >/dev/null || fail 'Install the site-approved socat package for the local listener.'
+[[ $(uname -s) == Linux ]] || fail 'Use a native Linux host with local bridge access.'
 endpoint=${DOCKER_HOST:-}
 if [[ -n ${DOCKER_CONTEXT:-} || -z $endpoint ]]; then
     endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') ||

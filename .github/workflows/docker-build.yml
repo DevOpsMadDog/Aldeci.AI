@@ -263,7 +263,6 @@ jobs:
 
   # Exercise the actual isolated deployment profile, not the general stack.
   air-gapped-test:
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -271,8 +270,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Build air-gapped image
-        run: docker build -f Dockerfile -t aldeci:local .
+      - name: Prepare native Linux host
+        run: command -v socat || (sudo apt-get update -qq && sudo apt-get install -y socat)
+
+      - uses: docker/setup-buildx-action@v3
+      - name: Load the candidate into the local image store
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          tags: aldeci:local
+          cache-from: type=gha
+          load: true
 
       - name: Run local-only deployment check
         working-directory: deploy/onprem
@@ -281,12 +290,20 @@ jobs:
           export ALDECI_IMAGE=aldeci:local
           export FIXOPS_API_TOKEN=$(openssl rand -hex 32)
           export FIXOPS_JWT_SECRET=$(openssl rand -hex 48)
-          ./preflight.sh
-          stack=(docker compose --env-file /dev/null -f compose.yml)
-          trap '"${stack[@]}" down -v' EXIT
-          "${stack[@]}" up -d --no-build --pull never --wait --wait-timeout 270
+          stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
+          ./serve-local.sh &
+          listener=$!
+          trap 'kill "$listener" 2>/dev/null || true; "${stack[@]}" down -v' EXIT
+          deadline=$((SECONDS + 300))
+          until curl -fs --max-time 3 http://127.0.0.1:8000/health >/dev/null; do
+            kill -0 "$listener"
+            (( SECONDS < deadline )) || exit 1
+            sleep 1
+          done
           test "$(docker network inspect --format '{{.Internal}}' aldeci-onprem_local)" = true
-          curl -fsS http://127.0.0.1:8000/health
+          container=$("${stack[@]}" ps -q aldeci)
+          test "$(docker inspect --format '{{if .HostConfig.PortBindings}}published{{else}}none{{end}}' "$container")" = none
+          ss -ltn | grep -F '127.0.0.1:8000'
           curl -fsS http://127.0.0.1:8000/console/metadata | grep 'id="root"'
           curl -fsS -H "X-API-Key: $FIXOPS_API_TOKEN" http://127.0.0.1:8000/api/v1/findings/console/metadata |
             python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["active"] is None and not r["can_review"]'

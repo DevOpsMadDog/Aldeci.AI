@@ -6,8 +6,9 @@ services:
     pull_policy: never
     command: ["api-only"]
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8000:8000"
+    # Internal-only networks do not reliably publish host ports. The host
+    # listener in serve-local.sh reaches this service over the private bridge.
+    expose: ["8000"]
     networks: [local]
     environment:
       ENVIRONMENT: production
