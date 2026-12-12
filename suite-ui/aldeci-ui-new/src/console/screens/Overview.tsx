@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -7,7 +7,6 @@ import {
   Layers,
   CircleAlert,
   Boxes,
-  ClipboardCheck,
   ListChecks,
 } from "lucide-react";
 import {
@@ -21,6 +20,7 @@ import {
   type Summary,
 } from "../portfolio";
 import { Resolve } from "../primitives";
+import { TenantHandoff } from "../TenantHandoff";
 
 const colors: Record<string, string> = {
   critical: "#ff6a77",
@@ -80,7 +80,7 @@ function PortfolioCharts({ d }: { d: Summary }) {
     <>
       <section className="al-stats" aria-label="Open findings summary">
         {stats.map(({ title, value, Icon, note, color }) => (
-          <div key={title}>
+          <div key={title} className="cc-stat">
             <div className="al-label">
               {title}
               <Icon size={17} color={color ?? "#78d4d3"} />
@@ -188,12 +188,13 @@ function PortfolioCharts({ d }: { d: Summary }) {
 export function OverviewScreen() {
   const { portfolio, go, available } = useContext(Scope);
   const { result, refresh } = usePortfolio(0);
+  const [revision, setRevision] = useState(0);
   return (
     <div className="al-overview">
       <div className="al-title">
         <div>
-          <h1>Security overview</h1>
-          <p>Open findings, affected assets and decision evidence</p>
+          <h1>Command centre</h1>
+          <p>Open findings and evidence for handoff</p>
         </div>
         <div className="al-tools">
           <ScopePicker />
@@ -202,7 +203,7 @@ export function OverviewScreen() {
             disabled={result.state === "loading"}
             aria-label="Refresh summary"
             title="Refresh summary"
-            onClick={refresh}
+            onClick={() => { refresh(); setRevision(v => v + 1); }}
           >
             <RefreshCw size={16} />
           </button>
@@ -216,31 +217,7 @@ export function OverviewScreen() {
           </button>
         </div>
       </div>
-      {available.includes("metadata") && (
-        <section className="al-surface al-rule-entry" aria-labelledby="metadata-rules">
-          <div>
-            <h2 id="metadata-rules">
-              <ClipboardCheck size={18} aria-hidden />
-              Custom metadata rules
-            </h2>
-            <p>
-              Check required fields and record age locally across all open records in this tenant.
-              Inspect gaps and export JSON evidence. A separate reviewer must approve each rule
-              before it takes effect.
-            </p>
-          </div>
-          <div className="al-evidence-links">
-            {available.includes("lineage") && (
-              <button className="al-link" onClick={() => go("lineage")}>
-                Open evidence map <ArrowRight size={16} aria-hidden />
-              </button>
-            )}
-            <button className="al-link" onClick={() => go("metadata")}>
-              Open metadata quality <ArrowRight size={16} aria-hidden />
-            </button>
-          </div>
-        </section>
-      )}
+      {available.includes("metadata") && <TenantHandoff revision={revision} />}
       <Resolve
         result={result}
         what="the portfolio"

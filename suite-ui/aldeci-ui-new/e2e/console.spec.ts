@@ -94,7 +94,7 @@ test.describe("Console golden path", () => {
     const snapshot = await (await snapshotCall).json();
     expect(snapshot.total).toBeGreaterThan(0);
     expect(snapshot.findings).toEqual([]);
-    await expect(page.getByRole("heading", { name: "Security overview" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Command centre" })).toBeVisible();
     await expect(page.locator(".al-stats strong").first()).toHaveText(snapshot.total.toLocaleString("en-US"));
     await page.getByRole("button", { name: "Open metadata quality" }).click();
     const preview = page.waitForResponse(
@@ -113,7 +113,7 @@ test.describe("Console golden path", () => {
     await expect(page.getByText("1 record", { exact: true })).toBeVisible();
     await expect(page.locator("summary").filter({ hasText: MARKER })).toBeVisible();
 
-    for (const flow of ["ingest", "decide", "prove", "declare", "comply", "connect", "coverage", "operate"]) {
+    for (const flow of ["assets", "lineage", "history", "ingest", "decide", "prove", "declare", "comply", "connect", "coverage", "operate"]) {
       await page.goto(`/console/${flow}`);
       await page.waitForLoadState("networkidle", { timeout: 45_000 }).catch(() => {});
       await expect(page.locator("main")).not.toBeEmpty();

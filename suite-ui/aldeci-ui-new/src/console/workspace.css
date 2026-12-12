@@ -1,0 +1,172 @@
+/* Shared workbench. Keep navigation in view without clipping short windows. */
+.al-console {
+  --surface: #101c2a;
+  --line: #283949;
+  --muted: #a1b5ca;
+  --accent: #65e3d3;
+  background: #09131e;
+}
+.al-console .al-brand {
+  letter-spacing: .14em;
+  font-size: 19px;
+  font-weight: 760;
+}
+.al-console .al-brand svg { flex: none; }
+.al-console .al-bar { min-height: 64px; }
+.al-console > header, .al-console .al-nav { background: #0d1926; }
+.al-console .al-nav-heading {
+  color: #8ca6be;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: .11em;
+  margin-bottom: 6px;
+}
+.al-console .al-nav > div + div { margin-top: 22px; }
+.al-console .al-nav button { min-height: 41px; margin: 2px 0; border-radius: 6px; }
+.al-console .al-nav button svg { color: #87a4bd; }
+.al-console .al-nav button[aria-current] {
+  background: #12363e;
+  box-shadow: inset 3px 0 var(--accent);
+  color: #82f2df;
+}
+.al-console .al-nav button[aria-current] svg { color: inherit; }
+.al-console .al-nav kbd { text-transform: uppercase; color: #90a5bc; font-size: 11px; }
+.al-console .al-nav button[aria-current] kbd { color: inherit; }
+.al-console .al-workspace main { padding-top: 24px; }
+.al-console .al-overview { gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.al-console .al-overview > .al-title { margin: 0; }
+.al-console .al-overview .al-stats { grid-row: 2; }
+.al-console .al-surface, .al-console .al-stats { border-radius: 10px; }
+.al-console .al-stats .cc-stat { padding-block: 16px; }
+.cc-stat .al-label svg { width: 18px; height: 18px; }
+.cc-stat small { display: block; }
+.al-console .cc-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(205px, 25%);
+  align-items: stretch;
+  gap: 20px 32px;
+  padding-block: 16px;
+}
+.cc-handoff {
+  display: grid;
+  gap: 12px;
+  align-content: center;
+  min-width: 0;
+}
+.cc-handoff > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 16px;
+}
+.cc-entry .cc-handoff h2 { margin: 0; }
+.cc-handoff > div > span { color: var(--muted); font-size: 13px; }
+.cc-handoff > div > strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  margin: 0;
+  letter-spacing: -.015em;
+}
+.cc-handoff strong[data-status="blocked"] { color: #ffc075; }
+.cc-handoff strong[data-status="ready"] { color: var(--accent); }
+.cc-handoff strong[data-status]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.cc-meter {
+  height: 8px;
+  background: #f4ab64;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.cc-meter > i { background: #54dac3; height: 100%; }
+.cc-handoff dl {
+  display: flex;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.cc-handoff dl > div { display: flex; align-items: baseline; gap: 7px; }
+.cc-handoff dt { color: #c2d1e1; font-size: 13px; }
+.cc-handoff dd { font-size: 15px; font-weight: 620; }
+.cc-handoff dl > div:first-child dd { color: var(--accent); }
+.cc-handoff dl > div:nth-child(2) dd { color: #ffc075; }
+.cc-shortcuts {
+  display: grid;
+  align-content: center;
+  border-left: 1px solid var(--line);
+  padding-left: 22px;
+}
+.cc-shortcuts button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 13px;
+  color: #d6e6f3;
+  font-weight: 500;
+}
+.cc-shortcuts button svg { flex: none; }
+.cc-shortcuts button:nth-child(2) svg:first-child { color: #b8a5ff; }
+.cc-shortcuts button:nth-child(3) svg:first-child { color: #85bbff; }
+.cc-shortcuts button:nth-child(4) svg:first-child { color: #89d1f4; }
+.cc-shortcuts button svg:last-child { margin-left: auto; color: #91a8be; }
+.cc-shortcuts button:hover { color: white; background: #1b3043; }
+.al-console .al-charts { gap: 16px; }
+.al-overview .al-asset-list button, .al-overview .al-legend button { min-height: 40px; }
+.al-overview .al-surface h2 { margin-bottom: 10px; }
+.al-overview .cc-handoff h2 { margin-bottom: 0; }
+.al-console .al-asset-list button > span:first-child { width: 31%; }
+@media (min-width: 841px) {
+  .al-console .al-nav {
+    position: sticky;
+    top: 65px;
+    height: calc(100dvh - 65px);
+    align-self: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #324b5f transparent;
+    padding-block: 20px;
+  }
+}
+@media (min-width: 951px) and (max-width: 1100px) {
+  .al-console .al-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .al-console .al-stats > div:nth-child(n+3) { border-top: 0; border-left: 1px solid var(--line); }
+  .al-console .al-stats > div { padding-inline: 12px; }
+}
+@media (max-width: 1140px) {
+  .al-console .cc-entry { gap: 16px; }
+  .cc-shortcuts { padding-left: 12px; }
+}
+@media (max-width: 960px) {
+  .al-console .cc-entry { grid-template-columns: minmax(0, 1fr); }
+  .cc-shortcuts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 0 0;
+    border-left: none;
+    border-top: 1px solid var(--line);
+    column-gap: 12px;
+  }
+}
+@media (max-width: 560px) {
+  .al-console .al-brand { font-size: 15px; letter-spacing: .06em; gap: 5px; }
+  .al-console .al-brand svg { width: 24px; height: 23px; }
+  .al-console .al-bar { min-height: 56px; }
+  .al-console .al-workspace main { padding-top: 16px; }
+  .cc-handoff > div > span, .cc-shortcuts button { font-size: 12px; }
+  .cc-shortcuts { gap: 4px 6px; }
+  .cc-shortcuts button { padding: 6px 2px; gap: 6px; }
+  .cc-shortcuts button svg:last-child { display: none; }
+  .cc-handoff dl { gap: 6px 12px; }
+  .cc-handoff dl > div { gap: 5px; }
+  .al-console .al-overview { gap: 12px; }
+}

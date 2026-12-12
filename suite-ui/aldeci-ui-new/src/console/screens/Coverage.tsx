@@ -209,7 +209,7 @@ export function CoverageScreen() {
 
       <Panel
         title="Coverage"
-        subtitle="All tenant assets, independent of the overview filter"
+        subtitle="All tenant assets, independent of the portfolio filter"
         right={
           <Mono>
             {settled}/{CAPABILITIES.length} checked

@@ -1,15 +1,35 @@
 # ALDECI metadata quality
 
-Use **Governance > Metadata quality** at `/console/metadata` to measure whether
-local open records have enough information for a handoff. A missing assignment
-describes the record, not the organization's actual ownership. The workflow
-does not contact the assets, execute user input or change source records.
+Open **Intelligence hub > Command centre** at `/console/overview`. Check
+**Custom metadata rules** for the current decision and counts under the active
+rule. The portfolio filter does not narrow this tenant-wide decision.
+Choose **Metadata quality** to inspect the rule and any gaps, or go to
+**Assurance centre > Metadata quality** at `/console/metadata`.
+
+## Check ownership by asset
+
+Choose **Asset register** from Command centre or visit
+`/console/assets`. Enter part of an asset label in **Search assets**.
+Select **Missing ownership** to keep assets with at least one unassigned
+record. The register still counts **all** open records for those assets,
+including assigned ones. Totals cover all matching pages.
+
+Select a row to compare recorded owners and sources. Each list shows up
+to ten entries. **No asset ID** groups records without a usable asset
+label; it does not represent a single asset. The register reflects imported
+open records only. Verify ownership against your authoritative inventory,
+correct it there and refresh after the next import.
+
+The read-only API is `GET /api/v1/findings/console/assets` with
+`read:findings`. Use `q` for an asset label, `unassigned=true` for the
+ownership filter, and `limit` and `offset` for paging.
 
 ## Trace incoming evidence
 
-Under **Workspace > Evidence map**, select a group to see the reporting tool,
-asset and owner labels supplied on open records. The same view is available
-from **Security overview > Open evidence map**. It covers the whole
+Under **Intelligence hub > Evidence map** at `/console/lineage`, select a
+group to see the reporting tool, asset and owner labels supplied on open
+records. The same view is available from **Command centre > Evidence
+map**. It covers the whole
 authenticated tenant, not just selected portfolio assets. This is a record of
 who supplied what and where an assignment is missing, not a diagram of
 network connections or a claim that an owner accepted responsibility.
@@ -116,7 +136,7 @@ empty tenant** with a single writer, never a live customer record:
 
 1. Start with approved local inventory. An empty tenant is not proof of
    completeness; it cannot activate a rule. This screen always evaluates
-   **all open records in the authenticated tenant**, not an overview filter.
+   **all open records in the authenticated tenant**, not a portfolio subset.
 2. As author, choose one or more of assignee, source tool and asset ID.
    Enter a name and a whole number of days from 1 through 3,650. Preview.
    A blank or a placeholder such as `unknown` is missing. Last-seen dates
@@ -131,10 +151,32 @@ empty tenant** with a single writer, never a live customer record:
 4. As reader, refresh. Compare the current gap fraction with the approval
    baseline. Records can enter or leave scope; a falling count alone is not
    evidence that assignments were corrected. Return to the source of record
-   to verify the change. The console shows the latest 20 review decisions.
+   to verify the change. Metadata quality shows the latest 20 review decisions.
 5. To revisit a previous version choose **Use vN as draft**. This replaces
    the unsaved editor contents, not the active policy. Preview, submit and
    obtain a new approval. A rejection never displaces an active rule.
+
+## Compare approved baselines
+
+Choose **Assurance history** from Command centre or visit
+**Assurance centre > Assurance history** at `/console/history`. Select
+**Refresh** to fetch the latest counts. Under **Later version**, choose:
+
+- **Current** to compare the live tenant report with the active approval.
+- **An approved version** to compare its saved counts with the immediately
+  preceding approval. Rejected proposals are skipped.
+
+Read changes as later minus earlier. Compare **Open records** alongside
+**With gaps**: fewer gaps can mean fewer records, not corrected assignments.
+Changed required fields or maximum age make approvals **Not comparable**.
+An empty current inventory is not an improvement. Neither case shows a
+change or offers **Export comparison**. The aggregate JSON is not a handoff
+decision.
+
+The read-only API is `GET /api/v1/findings/console/metadata/history` with
+`read:findings`. It returns newest approvals first (`limit` 1–50, default
+20). No approvals means no baseline. An unavailable history is an error,
+not an empty result.
 
 ## Work through the records
 

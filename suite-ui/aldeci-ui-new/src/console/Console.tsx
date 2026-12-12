@@ -19,7 +19,8 @@ import {
   Boxes,
   LogOut,
   Search,
-  Terminal,
+  History,
+  PanelsTopLeft,
   LayoutDashboard,
   Workflow,
   Inbox,
@@ -39,10 +40,14 @@ import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useAuth } from "@/lib/auth";
 
 import { API_BASE } from "./api";
+import { Brand } from "./Brand";
 import { OverviewScreen } from "./screens/Overview";
 import { LineageScreen } from "./screens/Lineage";
+import { AssetsScreen } from "./screens/Assets";
+import { HistoryScreen } from "./screens/History";
 import { configuredAssets, Scope, type Filters } from "./portfolio";
 import "./console.css";
+import "./workspace.css";
 import { SignIn } from "./SignIn";
 import { FLOWS, PERSONAS, flowsFor, type Flow, type Persona } from "./flows";
 
@@ -65,6 +70,8 @@ import { TriageScreen } from "./screens/Triage";
 
 const SCREENS: Record<string, () => ReactElement> = {
   overview: OverviewScreen,
+  assets: AssetsScreen,
+  history: HistoryScreen,
   lineage: LineageScreen,
   ingest: IngestScreen,
   triage: TriageScreen,
@@ -116,7 +123,7 @@ function ConsoleShell() {
       const target = e.target as HTMLElement | null;
       const typing =
         target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-      if (!typing && !e.metaKey && !e.ctrlKey) {
+      if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && !e.repeat) {
         const flow = visible.find((f) => f.hotkey === e.key);
         if (flow) go(flow.id);
       }
@@ -182,7 +189,7 @@ function ConsoleShell() {
           <Sidebar flows={visible} activeId={flowId} onSelect={go} />
 
           <main className="min-w-0 flex-1">
-            {active && flowId !== "overview" && flowId !== "lineage" && (
+            {active && !["overview", "lineage", "assets", "history"].includes(flowId) && (
               <header className="al-heading mb-5">
                 <h1 className="text-[19px] font-medium tracking-tight text-slate-100">{active.label}</h1>
                 <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-slate-500">{active.purpose}</p>
@@ -218,10 +225,7 @@ function TopBar({
   return (
     <header className="sticky top-0 z-40 border-b border-white/8 bg-[#08090c]/90 backdrop-blur">
       <div className="al-bar">
-        <div className="al-brand">
-          <Terminal size={22} className="text-cyan-300" />
-          ALDECI
-        </div>
+        <Brand />
 
         <button
           aria-label="Search workflows"
@@ -231,7 +235,7 @@ function TopBar({
           <Search className="h-3.5 w-3.5" />
           <span className="flex-1">Search workflows</span>
           <kbd className="rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
-            ⌘K
+            {navigator.platform.startsWith("Mac") ? "⌘ K" : "Ctrl K"}
           </kbd>
         </button>
 
@@ -307,6 +311,8 @@ function Sidebar({
 }) {
   const icons: Record<string, LucideIcon> = {
     overview: LayoutDashboard,
+    assets: PanelsTopLeft,
+    history: History,
     lineage: Workflow,
     ingest: FileInput,
     triage: Inbox,
@@ -334,8 +340,9 @@ function Sidebar({
         ))}
       </select>
       {[
-        { name: "Workspace", ids: ["overview", "lineage", "triage", "decide", "ingest"] },
-        { name: "Governance", ids: ["comply", "metadata", "prove", "declare"] },
+        { name: "Intelligence hub", ids: ["overview", "assets", "lineage", "ingest"] },
+        { name: "Decisions", ids: ["triage", "decide", "declare"] },
+        { name: "Assurance centre", ids: ["metadata", "history", "comply", "prove"] },
         { name: "Platform", ids: ["connect", "operate", "coverage"] },
       ].map((group) => {
         const links = group.ids
@@ -351,11 +358,12 @@ function Sidebar({
                 <button
                   key={f.id}
                   aria-current={f.id === activeId ? "page" : undefined}
+                  aria-keyshortcuts={f.hotkey}
                   onClick={() => onSelect(f.id)}
                 >
                   <Icon size={17} />
                   <span>{f.label}</span>
-                  <kbd>{f.hotkey}</kbd>
+                  <kbd aria-hidden>{f.hotkey}</kbd>
                 </button>
               );
             })}

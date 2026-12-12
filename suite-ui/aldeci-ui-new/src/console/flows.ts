@@ -48,11 +48,21 @@ export interface Flow {
 export const FLOWS: Flow[] = [
   {
     id: "overview",
-    label: "Security overview",
+    label: "Command centre",
+    keywords: ["security overview", "dashboard", "handoff", "home"],
     purpose: "Open findings by severity, asset and supporting evidence.",
     personas: PERSONAS.map((p) => p.id),
-    endpoints: ["/api/v1/findings/console/open"],
+    endpoints: ["/api/v1/findings/console/open", "/api/v1/findings/console/metadata/handoff"],
     hotkey: "0",
+  },
+  {
+    id: "assets",
+    label: "Asset register",
+    purpose: "Review ownership and reporting sources for assets in imported open records.",
+    keywords: ["inventory", "sources", "owner", "asset intelligence", "unassigned"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/assets"],
+    hotkey: "a",
   },
   {
     id: "lineage",
@@ -126,6 +136,15 @@ export const FLOWS: Flow[] = [
     hotkey: "m",
   },
   {
+    id: "history",
+    label: "Assurance history",
+    purpose: "Compare current record quality with approved baselines and inspect rule changes.",
+    keywords: ["audit", "comparison", "policy", "approval", "history", "handoff", "trend"],
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/metadata/history"],
+    hotkey: "h",
+  },
+  {
     id: "connect",
     label: "Connect systems",
     purpose: "Scanners, SIEM, EDR and threat feeds — what is wired, and what is live.",
@@ -143,7 +162,8 @@ export const FLOWS: Flow[] = [
   },
   {
     id: "coverage",
-    label: "See what we scan",
+    label: "Source coverage",
+    keywords: ["see what we scan", "data availability"],
     purpose: "Data availability and service status across all tenant assets.",
     // The first screen an evaluator wants and the last one we built. Nine
     // capabilities were live and invisible; this is where they became visible.

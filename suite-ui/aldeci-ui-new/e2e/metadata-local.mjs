@@ -85,6 +85,7 @@ try {
     return page;
   }
   const click = (p, name) => p.getByRole("button", { name, exact: true }).click();
+  const heading = (p, name) => p.getByRole("heading", { name, exact: true }).waitFor();
   const replacement = randomBytes(32).toString("base64url");
   for (const setup of [true, false]) {
     const page = await blank(setup ? 375 : 1440, setup);
@@ -102,6 +103,7 @@ try {
       await page.getByLabel("Confirm new password").fill(replacement);
       await click(page, "Set password and sign in");
     }
+    await heading(page, "Command centre");
     await page.getByRole("heading", { name: "Custom metadata rules" }).waitFor();
     await page.getByText("No open findings in this scope", { exact: true }).waitFor();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -216,7 +218,7 @@ try {
   await tabTo(reviewer.locator("input[type=password]"));
   await reviewer.keyboard.type(identities.reviewer);
   await key("Enter");
-  await reviewer.getByRole("heading", { name: "Security overview" }).waitFor();
+  await heading(reviewer, "Command centre");
   const menu = reviewer.getByRole("combobox", { name: "Choose workflow" });
   await tabTo(menu);
   assert.equal(await menu.inputValue(), "overview");
@@ -332,6 +334,61 @@ try {
   await click(reader, "Preview rule");
   await reader.getByText(/cannot submit/).waitFor();
   assert.equal(await reader.getByRole("button", { name: "Submit proposal" }).count(), 0);
+  const widths = [1440, 375];
+  async function fits(width) {
+    assert(await reader.evaluate((expected) =>
+      innerWidth === expected && document.documentElement.scrollWidth <= innerWidth, width),
+    `Overflow or incorrect viewport at ${width}px on ${new URL(reader.url()).pathname}`);
+  }
+  async function capture(name, width) {
+    await fits(width);
+    if (!process.env.ALDECI_QA_CAPTURE_DIR) return;
+    await reader.evaluate(async () => {
+      await document.fonts.ready;
+      document.activeElement?.blur();
+      window.scrollTo(0, 0);
+    });
+    await reader.screenshot({
+      path: join(process.env.ALDECI_QA_CAPTURE_DIR, `ALDECI-${name}${width === 375 ? "-Mobile" : ""}.png`),
+      animations: "disabled",
+      fullPage: true,
+    });
+  }
+  async function screen(path, title) {
+    await heading(reader, title);
+    await reader.waitForURL(host + "/console/" + path);
+  }
+  const later = reader.getByRole("combobox", { name: "Later version", exact: true });
+  async function historyRow(table, label, expected) {
+    const row = reader.getByRole("table", { name: table, exact: true })
+      .getByRole("row").filter({ has: reader.getByText(label, { exact: true }) });
+    await row.waitFor();
+    const cells = await row.locator("th, td").allInnerTexts();
+    assert.deepEqual(cells.map((s) => s.trim().replace("−", "-")), [label, ...expected]);
+  }
+  // Before changing the freshness rule, the corrected records still have a comparable baseline.
+  for (const width of widths) {
+    await reader.setViewportSize({ width, height: 1100 });
+    await reader.goto(host + "/console/history");
+    await screen("history", "Assurance history");
+    await heading(reader, "Baseline comparison");
+    assert.equal(await later.inputValue(), "current");
+    await historyRow("Record counts", "Open records", ["10,000", "10,000", "0"]);
+    await historyRow("Record counts", "Complete", ["5,000", "5,100", "+100"]);
+    await historyRow("Record counts", "With gaps", ["5,000", "4,900", "-100"]);
+    await historyRow("Changes by check", "Missing assignee", ["5,000", "4,900", "-100"]);
+    await capture("Assurance-History", width);
+    const comparison = reader.waitForEvent("download");
+    await click(reader, "Export comparison");
+    const json = await readFile(await (await comparison).path(), "utf8");
+    const report = JSON.parse(json);
+    assert.equal(report.schema, "aldeci.metadata.comparison.v1");
+    assert.equal(report.scope, "tenant_open_findings");
+    assert.equal(report.from.version, 1);
+    assert.deepEqual([report.from.gaps, report.to.gaps], [5000, 4900]);
+    assert.deepEqual([report.change.total, report.change.complete, report.change.gaps], [0, 100, -100]);
+    assert(!/qa-\d{5}|"examples"/.test(json));
+  }
   await author.reload();
   await author.getByLabel("Maximum age (days)").fill("14");
   await click(author, "Preview rule");
@@ -358,41 +415,61 @@ try {
   await reviewer.getByText("Rejected", { exact: true }).waitFor();
   await reviewer.getByText("Active report · v2", { exact: true }).waitFor();
   assert.deepEqual(decisions, [[1, "approved"], [2, "approved"], [3, "rejected"]]);
-  for (const width of [1440, 375]) {
+  for (const width of widths) {
     await reader.setViewportSize({ width, height: 940 });
-    await reader.goto(host + "/console/overview");
+    const overview = async () => {
+      await reader.goto(host + "/console/overview");
+      await screen("overview", "Command centre");
+      const handoff = reader.getByRole("region", { name: "Tenant handoff", exact: true });
+      await handoff.getByText("Handoff blocked", { exact: true }).waitFor();
+      for (const [label, value] of [["Complete", "5,100"], ["With gaps", "4,900"]]) {
+        const metric = handoff.getByText(label, { exact: true }).locator("..");
+        await metric.getByText(value, { exact: true }).waitFor();
+      }
+    };
+    await overview();
+    await capture("Command-Centre", width);
+    await click(reader, "Open metadata quality");
+    await screen("metadata", "Metadata quality");
+    await reader.getByText("Active report · v2", { exact: true }).waitFor();
+    await heading(reader, "Handoff blocked");
+    await fits(width);
+    await overview();
+    await click(reader, "Open assurance history");
+    await screen("history", "Assurance history");
+    await heading(reader, "Baseline comparison");
+    await historyRow("Record counts", "With gaps", ["4,900", "4,900", "0"]);
+    await later.selectOption("2");
+    await heading(reader, "Not comparable");
+    await fits(width);
+    await overview();
+    await click(reader, "Open asset register");
+    await screen("assets", "Asset register");
+    const assetList = reader.getByRole("region", { name: "Asset list", exact: true });
+    const asset = assetList.getByRole("button", { pressed: true }).filter({ hasText: "qa-asset" });
+    await asset.waitFor();
+    const selected = reader.getByRole("region", { name: "Selected asset", exact: true });
+    await heading(selected, "qa-asset");
+    for (const value of ["10,000", "4,900", "ops", "5,100", "inventory"]) {
+      await selected.getByText(value, { exact: true }).first().waitFor();
+    }
+    await capture("Asset-Register", width);
+    await overview();
     await click(reader, "Open evidence map");
-    await reader.getByRole("heading", { name: "Evidence map", exact: true }).waitFor();
+    await screen("lineage", "Evidence map");
     const rows = reader.locator(".lm-row");
     const unowned = rows.filter({ hasText: /inventory.*qa-asset.*Unassigned.*4,900/ });
     const total = reader.locator(".lm-metrics div").filter({ hasText: "Open records" }).locator("dd");
-    const fits = async () => {
-      assert(await reader.evaluate((expected) =>
-        innerWidth === expected && document.documentElement.scrollWidth <= innerWidth, width),
-      `Evidence map overflow or incorrect viewport at ${width}px`);
-    };
     const allGroups = async () => {
       await reader.locator(".lm-state").filter({ hasText: /^2 groups\b/ }).waitFor();
       assert.equal(await total.innerText(), "10,000");
       assert.equal(await rows.count(), 2);
       await rows.filter({ hasText: /inventory.*qa-asset.*ops.*5,100/ }).waitFor();
       await unowned.waitFor();
-      await fits();
+      await fits(width);
     };
     await allGroups();
-    if (process.env.ALDECI_QA_CAPTURE_DIR) {
-      await reader.evaluate(async () => {
-        await document.fonts.ready;
-        document.activeElement?.blur();
-        window.scrollTo(0, 0);
-      });
-      await reader.screenshot({
-        path: join(process.env.ALDECI_QA_CAPTURE_DIR,
-          width === 375 ? "ALDECI-Evidence-Map-Mobile.png" : "ALDECI-Evidence-Map.png"),
-        animations: "disabled",
-        fullPage: true,
-      });
-    }
+    await capture("Evidence-Map", width);
     const unassigned = reader.getByRole("checkbox", { name: "Unassigned only", exact: true });
     await unassigned.check();
     const chain = reader.getByRole("figure", { name: "Accountability chain for the selected group" });
@@ -401,7 +478,7 @@ try {
     await unowned.waitFor();
     assert.equal(await rows.count(), 1);
     assert.equal(await total.innerText(), "4,900");
-    await fits();
+    await fits(width);
     const download = reader.waitForEvent("download");
     await click(reader, "Export selected group");
     const json = await readFile(await (await download).path(), "utf8");
@@ -422,12 +499,13 @@ try {
     await search.fill("no-such-qa-asset");
     await search.press("Enter");
     await reader.getByText("No matching records", { exact: true }).waitFor();
-    await fits();
+    await fits(width);
     await click(reader, "Clear filters");
     await allGroups();
     assert.equal(await search.inputValue(), "");
     assert.equal(await unassigned.isChecked(), false);
   }
+  console.log("Command centre: desktop and mobile metadata, history deltas, changed rules and asset ownership passed.");
   console.log("Evidence map: desktop and mobile groups, aggregate-only export, search and reset passed.");
   assert.deepEqual(failures, []);
   console.log(

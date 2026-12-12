@@ -14,7 +14,8 @@
  * credential is, that is what the console shows.
  */
 
-import { KeyRound, Mail, Terminal } from "lucide-react";
+import { KeyRound, Mail } from "lucide-react";
+import { Brand } from "./Brand";
 import { useState, type FormEvent } from "react";
 
 import { useAuth } from "@/lib/auth";
@@ -83,10 +84,7 @@ export function SignIn() {
   return (
     <div className="al-console al-signin flex min-h-screen items-center justify-center px-4 antialiased">
       <div className="al-surface w-full max-w-[440px]">
-        <div className="al-brand mb-8">
-          <Terminal size={22} />
-          ALDECI
-        </div>
+        <div className="mb-8"><Brand /></div>
 
         <h1 className="text-[26px] font-semibold tracking-tight text-slate-100">
           {firstLogin ? "Set your admin password" : "Sign in"}
