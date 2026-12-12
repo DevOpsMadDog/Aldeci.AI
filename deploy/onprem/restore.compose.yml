@@ -1,0 +1,6 @@
+# Use only with compose.yml and a separate, explicitly named recovery project.
+# A nonexistent external volume fails startup instead of creating empty state.
+volumes:
+  state:
+    external: true
+    name: "${ALDECI_RESTORE_VOLUME:?set the new isolated restore volume name}"

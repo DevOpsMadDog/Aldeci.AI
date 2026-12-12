@@ -265,6 +265,8 @@ jobs:
   air-gapped-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      release_sha: ${{ steps.bundle.outputs.sha256 }}
     permissions:
       contents: read
 
@@ -289,6 +291,7 @@ jobs:
           load: true
 
       - name: Build, verify and reload the offline delivery archive
+        id: bundle
         run: |
           set -euo pipefail
           revision=$(git rev-parse HEAD)
@@ -299,6 +302,7 @@ jobs:
           receipt="$RUNNER_TEMP/aldeci-receipt.json"
           python3 deploy/onprem/package_release.py build "$RUNNER_TEMP/image.tar" "$dest" --revision "$revision" --image "$image" | tee "$receipt"
           digest=$(sha256sum "$dest" | cut -d' ' -f1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
           python3 deploy/onprem/package_release.py verify "$dest" --sha256 "$digest" | cmp "$receipt" -
           rm "$RUNNER_TEMP/image.tar"
           printf '%s  aldeci-onprem.tar\n' "$digest" > "$dest.sha256"
@@ -309,19 +313,14 @@ jobs:
           expected=$(python3 -c 'import json,sys; x=json.load(sys.stdin)["image"]; print(x["id"], x["platform"])' < "$receipt")
           actual=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image")
           printf 'Loaded image: %s\nExpected: %s\n' "$actual" "$expected"
-          if [[ "$actual" != "$expected" ]]; then
-            # Some stores report a manifest ID, not the image config digest.
-            # Check the actual re-exported config and platform in that case.
-            docker image save -o "$RUNNER_TEMP/reloaded.tar" "$image"
-            python3 - "$RUNNER_TEMP/reloaded.tar" "$receipt" <<'PY'
-          import json, sys
-          from deploy.onprem.package_release import inspect_image
-          with open(sys.argv[2]) as handle:
-              receipt = json.load(handle)
-          with open(sys.argv[1], "rb") as saved:
-              assert inspect_image(saved, receipt["image"]["reference"], receipt["revision"]) == receipt["image"]
-          PY
-          fi
+          # Test the distributed verifier even on stores which report config IDs.
+          docker image save -o "$RUNNER_TEMP/reloaded.tar" "$image"
+          python3 "$install_dir/onprem/package_release.py" check-image "$RUNNER_TEMP/reloaded.tar" --receipt "$receipt" | cmp "$receipt" -
+          rm "$RUNNER_TEMP/reloaded.tar"
+          python3 "$install_dir/onprem/site_acceptance.py" init --sha256 "$digest" > "$RUNNER_TEMP/blank.json"
+          rc=0
+          python3 "$install_dir/onprem/site_acceptance.py" check "$RUNNER_TEMP/blank.json" --sha256 "$digest" || rc=$?
+          test "$rc" = 1
           echo "ALDECI_IMAGE=$image" >> "$GITHUB_ENV"
           echo "ALDECI_INSTALL=$install_dir" >> "$GITHUB_ENV"
           echo "ALDECI offline candidate $revision SHA-256: $digest" >> "$GITHUB_STEP_SUMMARY"
@@ -334,7 +333,8 @@ jobs:
           export FIXOPS_API_TOKEN=$(openssl rand -hex 32)
           export FIXOPS_JWT_SECRET=$(openssl rand -hex 48)
           stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
-          restored=(docker compose --env-file /dev/null -p aldeci-restore -f compose.yml)
+          export ALDECI_RESTORE_VOLUME=aldeci-restore-run001_state
+          restored=(docker compose --env-file /dev/null -p aldeci-restore-run001 -f compose.yml -f restore.compose.yml)
           export ALDECI_DISPOSABLE_QA_PASSWORD=$(openssl rand -hex 24)
           log="$RUNNER_TEMP/aldeci-startup.log"
           ./serve-local.sh --first-login >"$log" &
@@ -351,25 +351,32 @@ jobs:
           test "$(docker inspect --format '{{if .HostConfig.PortBindings}}published{{else}}none{{end}}' "$container")" = none
           ss -ltn | grep -F '127.0.0.1:8000'
           curl -fsS http://127.0.0.1:8000/console/metadata | grep 'id="root"'
+          python3 health_report.py
           curl -fsS -H "X-API-Key: $FIXOPS_API_TOKEN" http://127.0.0.1:8000/api/v1/findings/console/metadata |
             python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["active"] is None and not r["can_review"]'
           python3 "$probe" setup | tee "$RUNNER_TEMP/first-check"
+          if ./volume_recovery.sh backup "$RUNNER_TEMP/busy.tar"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/busy.tar"
           kill "$listener"
           wait "$listener" || test "$?" = 143
           listener=
           "${stack[@]}" stop aldeci
           if ./serve-local.sh --first-login 2>"$RUNNER_TEMP/refused"; then exit 1; fi
           grep -F 'requires a new installation' "$RUNNER_TEMP/refused"
-          # Copy an offline disposable volume into a second, empty project.
-          # Never start either project against the other's storage.
-          "${restored[@]}" create --no-build --pull never
-          volumes=(-v aldeci-onprem_state:/original:ro -v aldeci-restore_state:/restored)
-          docker run --rm --network none --user 0 --entrypoint /bin/sh "${volumes[@]}" "$ALDECI_IMAGE" -ec '
-            test -f /original/users.db
-            test ! -f /restored/users.db
-            cp -a /original/. /restored/
-            cmp /original/users.db /restored/users.db'
+          # Use the shipped backup and restore commands, not a direct volume copy.
+          # No data archives or site credentials are included in the upload.
+          archive="$RUNNER_TEMP/disposable-state.tar"
+          ./volume_recovery.sh backup "$archive" | tee "$RUNNER_TEMP/backup-receipt"
+          sum=$(sha256sum "$archive" | cut -d' ' -f1)
+          grep -Fx "SHA256 $sum" "$RUNNER_TEMP/backup-receipt"
+          ./volume_recovery.sh restore "$archive" "$sum" "$ALDECI_RESTORE_VOLUME"
+          if ./volume_recovery.sh restore "$archive" "$sum" "$ALDECI_RESTORE_VOLUME"; then exit 1; fi
+          docker run --rm --pull=never --network none --user 0 --entrypoint /bin/sh \
+            -v aldeci-onprem_state:/original:ro -v "$ALDECI_RESTORE_VOLUME:/restored:ro" "$ALDECI_IMAGE" \
+            -ec 'test -f /original/users.db && cmp /original/users.db /restored/users.db'
           "${restored[@]}" up -d --no-build --pull never --wait --wait-timeout 270
+          mounted=$(docker inspect --format '{{range .Mounts}}{{println .Name}}{{end}}' "$("${restored[@]}" ps -q aldeci)")
+          test "$mounted" = "$(printf '%s\n%s' "$ALDECI_RESTORE_VOLUME" "$ALDECI_RESTORE_VOLUME")"
           "${restored[@]}" exec -T -e ALDECI_DISPOSABLE_QA_PASSWORD aldeci python - restored < "$probe" | tee "$RUNNER_TEMP/restored-check"
           grep '^Verified ' "$RUNNER_TEMP/first-check" > "$RUNNER_TEMP/expected"
           grep '^Verified ' "$RUNNER_TEMP/restored-check" > "$RUNNER_TEMP/actual"
@@ -387,3 +394,72 @@ jobs:
             ${{ runner.temp }}/aldeci-onprem.tar
             ${{ runner.temp }}/aldeci-onprem.tar.sha256
             ${{ runner.temp }}/aldeci-receipt.json
+
+  clean-host-install:
+    # Separate runner, no checkout of the application and no source data.
+    # The only application input is the artifact downloaded from this run.
+    if: github.event_name == 'pull_request'
+    needs: air-gapped-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /deploy/onprem/package_release.py
+            /tests/onprem_bootstrap_check.py
+      - name: Install host prerequisite
+        run: command -v socat || (sudo apt-get update -qq && sudo apt-get install -y socat)
+      - uses: actions/download-artifact@v4
+        with:
+          name: aldeci-onprem-linux-amd64-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/transfer
+      - name: Install without a registry, then restart and verify the local handoff
+        env:
+          APPROVED_SHA256: ${{ needs.air-gapped-test.outputs.release_sha }}
+          ALDECI_IMAGE: aldeci-onprem:${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/transfer"
+          python3 "$GITHUB_WORKSPACE/deploy/onprem/package_release.py" verify aldeci-onprem.tar --sha256 "$APPROVED_SHA256" | cmp aldeci-receipt.json -
+          tar --no-same-owner -xf aldeci-onprem.tar
+          if docker image inspect "$ALDECI_IMAGE" >/dev/null 2>&1; then exit 1; fi
+          docker image load -i image.tar
+          cd onprem
+          export FIXOPS_API_TOKEN=$(openssl rand -hex 32)
+          export FIXOPS_JWT_SECRET=$(openssl rand -hex 48)
+          export ALDECI_DISPOSABLE_QA_PASSWORD=$(openssl rand -hex 24)
+          stack=(docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml)
+          listener=
+          stop_listener() {
+            if [[ -n $listener ]]; then
+              kill "$listener"
+              wait "$listener" || test "$?" = 143
+              listener=
+            fi
+          }
+          trap 'stop_listener || true; "${stack[@]}" down -v' EXIT
+          for stage in setup restored; do
+            args=()
+            if [[ "$stage" == setup ]]; then args=(--first-login); fi
+            ./serve-local.sh "${args[@]}" > "$RUNNER_TEMP/$stage.log" &
+            listener=$!
+            deadline=$((SECONDS+300))
+            until grep -q 'ALDECI is ready' "$RUNNER_TEMP/$stage.log"; do
+              kill -0 "$listener"
+              (( SECONDS < deadline )) || exit 1
+              sleep 1
+            done
+            python3 health_report.py
+            python3 "$GITHUB_WORKSPACE/tests/onprem_bootstrap_check.py" "$stage" | tee "$RUNNER_TEMP/$stage.result"
+            grep '^Verified ' "$RUNNER_TEMP/$stage.result" > "$RUNNER_TEMP/$stage.hashes"
+            stop_listener
+            "${stack[@]}" down
+          done
+          cmp "$RUNNER_TEMP/setup.hashes" "$RUNNER_TEMP/restored.hashes"

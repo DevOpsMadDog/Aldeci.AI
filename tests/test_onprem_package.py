@@ -20,9 +20,15 @@ FILES = {
     "PACKAGE.md",
     "HANDOFF.md",
     "compose.yml",
+    "restore.compose.yml",
     "preflight.sh",
     "serve-local.sh",
+    "volume_recovery.sh",
     "handoff_gate.py",
+    "health_report.py",
+    "site_acceptance.py",
+    "site_checks.json",
+    "soak.py",
     "sqlite_recovery.py",
     "package_release.py",
 }
@@ -51,6 +57,7 @@ class PackageTest(unittest.TestCase):
             shutil.copyfile(KIT / name, self.kit / name)
         self.image = self.root / "input.tar"
         self.release = self.root / "installation.tar"
+        self.approved = self.root / "approved.json"
         self.save()
 
     def save(
@@ -132,8 +139,84 @@ class PackageTest(unittest.TestCase):
             ok=ok,
         )
 
+    def check_image(self, *, ok=True):
+        return self.cli("check-image", self.image, "--receipt", self.approved, ok=ok)
+
+    def test_reexport_matches_config_not_tar_bytes(self):
+        original = self.image.read_bytes()
+        receipt = self.build()
+        self.approved.write_text(json.dumps(receipt, indent=2))
+        self.save(legacy=True, tags=["docker.io/library/" + IMAGE])
+        self.assertNotEqual(original, self.image.read_bytes())
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        self.assertEqual(self.check_image(), receipt)
+        self.assertEqual(
+            {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}, before
+        )
+
+    def test_reexport_rejects_mismatched_image_or_approval(self):
+        receipt = self.build()
+        image = receipt["image"]
+        for wrong in (
+            {"revision": "e" * 40},
+            {"image": {**image, "platform": "linux/arm64"}},
+            {"image": {**image, "reference": "other:" + REV}},
+            {"image": {**image, "id": "sha256:" + "f" * 64}},
+        ):
+            with self.subTest(wrong=wrong):
+                self.approved.write_text(json.dumps({**receipt, **wrong}))
+                self.check_image(ok=False)
+        self.approved.write_text(json.dumps(receipt))
+        for options in (
+            {"settings": {"Labels": {"build": "different"}}},
+            {"tags": ["aldeci:" + "e" * 40]},
+            {"settings": {"Labels": {"org.opencontainers.image.revision": "e" * 40}}},
+            {"missing": True},
+        ):
+            with self.subTest(options=options):
+                self.save(**options)
+                self.check_image(ok=False)
+        self.image.write_bytes(b"not an image")
+        self.check_image(ok=False)
+
+    def test_reexport_rejects_malformed_or_ambiguous_receipts(self):
+        receipt = self.build()
+        image = receipt["image"]
+        valid = json.dumps(receipt)
+        for invalid in (
+            "",
+            "null",
+            "{broken",
+            valid + valid,
+            valid + (" " * 1024 * 1024),
+            valid.replace('"revision":', '"revision": "wrong", "revision":'),
+            valid.replace('"id":', '"id": "wrong", "id":'),
+            json.dumps({**receipt, "extra": True}),
+            json.dumps({**receipt, "image": {**image, "extra": True}}),
+            json.dumps({"revision": REV, "image": image}),
+            json.dumps({**receipt, "image": {"reference": IMAGE}}),
+            json.dumps({**receipt, "image": []}),
+            json.dumps({**receipt, "revision": 123}),
+            json.dumps({**receipt, "sha256": "g" * 64}),
+        ):
+            self.approved.write_text(invalid)
+            self.check_image(ok=False)
+        self.approved.write_text(valid)
+        self.cli(
+            "check-image",
+            self.image,
+            "--receipt",
+            self.approved,
+            "--receipt",
+            self.approved,
+            ok=False,
+        )
+        real = self.approved.rename(self.root / "real.json")
+        self.approved.symlink_to(real)
+        self.check_image(ok=False)
+
     def test_real_kit_only_and_deterministic_receipt(self):
-        for name in (".env", "local.db", "private.pem", "notes.md"):
+        for name in (".env", "local.db", "private.pem", "notes.md", "soak.jsonl"):
             (self.kit / name).write_bytes(b"test-only-should-not-appear")
         original = self.image.read_bytes()
         receipt = self.build()

@@ -20,10 +20,16 @@ FILES = (
     "HANDOFF.md",
     "RECOVERY.md",
     "compose.yml",
+    "restore.compose.yml",
     "preflight.sh",
     "serve-local.sh",
+    "volume_recovery.sh",
     "package_release.py",
     "handoff_gate.py",
+    "health_report.py",
+    "site_acceptance.py",
+    "site_checks.json",
+    "soak.py",
     "sqlite_recovery.py",
 )
 PAYLOAD = ["image.tar", *("onprem/" + name for name in FILES)]
@@ -39,6 +45,24 @@ class Invalid(ValueError):
 def require(ok, message):
     if not ok:
         raise Invalid(message)
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "duplicate JSON key")
+    return obj
+
+
+def reject_constant(_):
+    raise Invalid("invalid JSON constant")
+
+
+def parse_json(raw):
+    return json.loads(
+        raw.decode("utf-8"),
+        object_pairs_hook=unique_object,
+        parse_constant=reject_constant,
+    )
 
 
 def regular(path):
@@ -103,7 +127,7 @@ def inspect_image(source, image, revision):
                 "unexpected image file",
             )
         check_end(saved)
-        rows = json.loads(small_file(saved, "manifest.json"))
+        rows = parse_json(small_file(saved, "manifest.json"))
         require(isinstance(rows, list) and len(rows) == 1, "save exactly one image")
         row = rows[0]
         # Docker may expand a short local name in the saved manifest.
@@ -133,7 +157,7 @@ def inspect_image(source, image, revision):
             row["Config"] in {digest + ".json", "blobs/sha256/" + digest},
             "incorrect image config digest",
         )
-        metadata = json.loads(config)
+        metadata = parse_json(config)
     settings = metadata["config"]
     require(
         metadata["os"] == "linux"
@@ -145,12 +169,15 @@ def inspect_image(source, image, revision):
         and settings["Entrypoint"] == ["/app/scripts/docker-entrypoint.sh"],
         "expected the production Dockerfile user and entrypoint",
     )
-    labels = settings.get("Labels") or {}
+    labels = settings.get("Labels")
+    require(labels is None or isinstance(labels, dict), "invalid image labels")
     require(
-        labels.get("org.opencontainers.image.revision", revision) == revision,
+        (labels or {}).get("org.opencontainers.image.revision", revision) == revision,
         "image revision mismatch",
     )
-    for variable in settings.get("Env") or []:
+    env = settings.get("Env")
+    require(env is None or isinstance(env, list), "invalid image environment")
+    for variable in env or []:
         require(
             variable.partition("=")[0] not in {"FIXOPS_API_TOKEN", "FIXOPS_JWT_SECRET"},
             "remove runtime credentials from image",
@@ -241,7 +268,7 @@ def verify(args):
         source.seek(0)
         with tarfile.open(fileobj=source, mode="r:") as archive:
             raw = small_file(archive, "manifest.json")
-            manifest = json.loads(raw)
+            manifest = parse_json(raw)
             expected = describe(
                 archive,
                 manifest["image"]["reference"],
@@ -250,6 +277,34 @@ def verify(args):
             )
             require(raw == expected, "release manifest mismatch")
     return args.sha256, manifest
+
+
+def check_image(args):
+    # The release digest belongs to the original kit, not to this new export.
+    require(len(args.receipt) == 1, "provide exactly one approved receipt")
+    with regular(args.receipt[0]) as source:
+        raw = source.read(LIMIT + 1)
+    require(0 < len(raw) <= LIMIT, "invalid receipt size")
+    receipt = parse_json(raw)
+    require(
+        isinstance(receipt, dict)
+        and receipt.keys() == {"sha256", "revision", "image"}
+        and isinstance(receipt["sha256"], str)
+        and re.fullmatch(HEX, receipt["sha256"])
+        and isinstance(receipt["revision"], str),
+        "invalid release receipt",
+    )
+    image = receipt["image"]
+    require(
+        isinstance(image, dict)
+        and image.keys() == {"reference", "platform", "id"}
+        and all(isinstance(value, str) for value in image.values()),
+        "invalid receipt image",
+    )
+    with regular(args.input) as source:
+        actual = inspect_image(source, image["reference"], receipt["revision"])
+    require(actual == image, "image config or platform differs from receipt")
+    return receipt["sha256"], receipt
 
 
 def main():
@@ -263,9 +318,15 @@ def main():
     check = commands.add_parser("verify")
     check.add_argument("input", type=Path, metavar="RELEASE_TAR")
     check.add_argument("--sha256", required=True)
+    loaded = commands.add_parser("check-image", allow_abbrev=False)
+    loaded.add_argument("input", type=Path, metavar="FRESH_DOCKER_SAVE_TAR")
+    loaded.add_argument(
+        "--receipt", type=Path, action="append", required=True, metavar="APPROVED_JSON"
+    )
     args = parser.parse_args()
     try:
-        digest, manifest = build(args) if args.command == "build" else verify(args)
+        action = {"build": build, "verify": verify, "check-image": check_image}
+        digest, manifest = action[args.command](args)
     except Invalid as error:
         print(f"Release failed: {error}", file=sys.stderr)
         return 1

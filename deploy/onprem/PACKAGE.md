@@ -23,7 +23,8 @@ image="aldeci:$revision"
 work=$(mktemp -d)
 docker image save "$image" > "$work/image.tar"
 python3 deploy/onprem/package_release.py build "$work/image.tar" \
-  "$work/aldeci.tar" --image "$image" --revision "$revision"
+  "$work/aldeci.tar" --image "$image" --revision "$revision" > "$work/aldeci-receipt.json"
+cat "$work/aldeci-receipt.json"
 printf 'Release directory: %s\n' "$work"
 ```
 
@@ -64,7 +65,9 @@ platform to the approved receipt and host. On failure, stop before extraction.
 Verification is read-only; it checks the outer digest, exact payload names,
 file types, modes, sizes, individual SHA-256 values and image metadata without
 extracting any files. The release contains `manifest.json`, `image.tar` and
-`onprem/` with only the named runbooks, Compose file and operator utilities.
+`onprem/` with only the named runbooks, Compose files and operator utilities,
+including `health_report.py`, `volume_recovery.sh`, `restore.compose.yml`,
+`site_acceptance.py`, `site_checks.json` and `soak.py`.
 It does not copy extra files, hidden files, databases or runtime configuration
 from the operator directory.
 
@@ -83,8 +86,31 @@ docker image load -i "$ALDECI_IMAGE_ARCHIVE"
 docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$ALDECI_IMAGE"
 ```
 
-Compare the loaded image ID and platform to the receipt before continuing
-with [host setup and launch](README.md). Keep credentials separate.
+## Confirm the loaded image
+
+Compare the platform with the approved receipt. Some Docker stores display a
+manifest or index ID rather than the configuration digest in the receipt.
+To check the actual configuration on either kind of store, save the **loaded
+tag again** to a fresh file. Do not reuse the original `image.tar`. Set
+`APPROVED_RECEIPT` to the path of the independently approved JSON receipt
+used for the release check above. Allow room for one more image export.
+
+```sh
+set -eu
+check_dir=$(mktemp -d "$install_dir/check.XXXXXXXX")
+docker image save -o "$check_dir/reloaded.tar" "$ALDECI_IMAGE"
+python3 /trusted/package_release.py check-image "$check_dir/reloaded.tar" \
+  --receipt "$APPROVED_RECEIPT"
+```
+
+Require exit zero before [host setup and launch](README.md). On failure,
+stop and investigate the loaded tag, export and approved record. Keep
+credentials separate. The read-only check compares the tag, revision, any
+OCI revision label, Linux platform and configuration SHA-256. It prints
+the matching receipt on success. Its `sha256` field still identifies the
+original release tar; the fresh export may have different bytes. This
+command neither authenticates the receipt nor replaces `verify`. It reads
+the supplied file, not the running Docker daemon.
 
 ## Limits and tests
 

@@ -1,4 +1,78 @@
-# ALDECI local SQLite recovery
+# ALDECI offline recovery
+
+## Back up the entire stopped volume
+
+Use a maintenance window with exclusive control of the local Docker daemon.
+Disable automatic relaunch and pruning, stop the foreground listener, and keep
+all writers stopped throughout backup and verification. Use a private, encrypted
+local filesystem with hard link support and room for the backup and a second
+archive-sized temporary copy. Protect the host temporary filesystem too.
+The backup includes all tenants, account records and other sensitive state.
+Keep secrets, the exact approved image and an independent receipt separately.
+Run from the verified kit with the operator environment in [README](README.md).
+
+```sh
+umask 077
+docker compose --env-file /dev/null -p aldeci-onprem -f compose.yml stop aldeci
+./volume_recovery.sh backup /private/backup-001.tar
+```
+
+Record the printed SHA-256 through an independent approval channel. The
+source is always `aldeci-onprem_state`. The helper uses a read-only source
+mount and no network. Ordinary directories and regular files, including
+dotfiles and SQLite journals, retain numeric ownership and permission bits.
+Links, special files, setuid/setgid entries and empty volumes are refused.
+ACLs and extended attributes are not preserved. Do not use it if these are
+required. There is no automatic writer lock against another administrator.
+
+## Restore to new storage only
+
+On a dedicated recovery host, verify and preload the matching production
+image and supply the original operator secrets. Set `BACKUP_SHA256` to the
+approved digest of the **data archive**, not the release. Only restore trusted
+archives created by this utility. Substitute a new simple lowercase project
+suffix on every attempt. No automatic cutover or deletion is performed.
+
+```sh
+export ALDECI_RESTORE_VOLUME=aldeci-restore-run001_state
+./volume_recovery.sh restore /private/backup-001.tar "$BACKUP_SHA256" "$ALDECI_RESTORE_VOLUME"
+```
+
+Stop immediately on failure. Quarantine any partially restored volume.
+After a successful restore use the following Bash commands with exactly
+the newly created volume. Never point the overlay at the original volume.
+
+```bash
+(
+  set -euo pipefail
+  [[ $ALDECI_RESTORE_VOLUME =~ ^aldeci-restore-[a-z0-9][a-z0-9-]{0,39}_state$ ]]
+  label=$(docker volume inspect --format '{{index .Labels "org.aldeci.restore"}}' "$ALDECI_RESTORE_VOLUME")
+  [[ $label =~ ^[0-9a-f]{32}$ ]]
+  drill=(docker compose --env-file /dev/null -p "${ALDECI_RESTORE_VOLUME%_state}" -f compose.yml -f restore.compose.yml)
+  "${drill[@]}" config --quiet
+  "${drill[@]}" up -d --no-build --pull never --wait --wait-timeout 270
+  "${drill[@]}" exec -T aldeci curl -fsS http://127.0.0.1:8000/health
+)
+```
+
+This starts a separate private service, without a browser listener. It
+never reopens first login. Verify the state mount, database integrity,
+counts, approved proposal, ledger head, inventory snapshot and handoff
+decision against the backup-time baseline before any site-approved switch.
+Record the restore time. A health response alone is insufficient. Stop the
+drill without deleting data:
+
+```sh
+docker compose --env-file /dev/null -p aldeci-restore-run001 -f compose.yml -f restore.compose.yml down
+```
+
+For upgrades, rehearse the new image against a copy only. For rollback,
+restore **another fresh copy** of the pre-upgrade archive and run the matching
+old image. Do not open a migrated database with an older image. Verify the
+same baseline and preserve the original. This procedure does not perform
+production promotion, restore external services or provide high availability.
+
+## Single-database alternative
 
 Use this offline CLI for **one explicitly selected operational metadata database**.
 It does not discover databases, schedule jobs, back up credentials, or recover

@@ -44,5 +44,6 @@ networks:
     internal: true
 
 volumes:
-  state:
-    driver: local
+  # The default local driver is implicit so a restore overlay can reference
+  # an existing, independently restored volume without inheriting a driver.
+  state: {}

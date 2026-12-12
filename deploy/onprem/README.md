@@ -10,7 +10,8 @@ API. The runtime needs no image registry, hosted database or cloud model.
 Use native Linux with a local Docker Engine and a host-reachable private bridge,
 Docker Compose v2 supporting `pull_policy: never` and `up --wait`, Bash, curl,
 iproute2 (`ss` and `ip`), awk and the site-approved socat package.
-Reserve host port 8000.
+Reserve host port 8000. The diagnostic and recovery utilities need host
+Python 3.11.4 or newer and a local Docker Engine at the default Unix socket.
 Docker Desktop and rootless setups without host bridge access are not supported.
 Transfer this directory and an approved image archive for the host architecture
 through your offline release process. Verify the archive against the release
@@ -100,8 +101,61 @@ approve a rule. An empty inventory is not an accepted handoff.
 Use the [handoff gate](HANDOFF.md) for an aggregate decision in a downstream
 workflow. A ready result means the selected metadata checks passed, not that
 the underlying software is safe to release.
-See [SQLite recovery](RECOVERY.md) for a one-database rehearsal; it is not
-a substitute for a complete service restore.
+Follow [full-volume recovery](RECOVERY.md) for the complete stopped data
+volume. The separate single-database procedure cannot recover an installation.
+
+## Commission a site
+
+From the verified kit, run `python3 health_report.py` after normal startup.
+It returns six booleans covering API liveness, UI shell, one running project
+service, one internal network, unpublished ports and both data mounts. Exit
+0 requires all six; 1 means one or more failed. No logs, identifiers or
+credentials are included. This is not an application transaction, data check,
+inspection of host routing or outbound traffic measurement.
+
+Set `APPROVED_SHA256` to the independently approved **outer release tar**
+digest, not the GitHub ZIP, image or data backup. Set `SITE_DIR` to a
+private, empty, local evidence directory. Start with a blank site record:
+
+```sh
+umask 077
+(set -C; python3 site_acceptance.py init --sha256 "$APPROVED_SHA256" > "$SITE_DIR/site.json")
+python3 site_acceptance.py check "$SITE_DIR/site.json" --sha256 "$APPROVED_SHA256"
+```
+
+Expect 11 pending checks and exit 1, not a pass. Keep the original fields
+and criteria. For each completed item enter `status` (`pass` or `fail`),
+`owner` (local ID, 2 to 48 letters, digits, periods, hyphens or underscores,
+alphanumeric first), `date` (YYYY-MM-DD, not in the future) and a unique
+`evidence_ref` (`EV-` followed by 4 to 12 digits) from the local register.
+Do not put credentials, evidence payloads or customer records in this file.
+Re-run check after each decision. Exit 1 means incomplete or failed, 2 means
+invalid input, and 0 means all attestations are recorded as passes. This
+does not authenticate people, read evidence, verify the installation, or
+authorize production. Retain the signed site decisions separately.
+
+### Record continuous health
+
+Run under a local supervisor in the foreground during the agreed workload.
+Do not restart the recorder into an existing journal.
+
+```sh
+python3 soak.py record "$SITE_DIR/health.jsonl" --sha256 "$APPROVED_SHA256" --hours 72 --interval 60
+python3 soak.py check "$SITE_DIR/health.jsonl" --sha256 "$APPROVED_SHA256"
+```
+
+A 72-hour run requires 4,321 consecutive passing reports including both
+endpoints. A failed report, clock discontinuity or missed interval beyond
+the two-second tolerance stops recording. Retain the failed file and start a
+new run after investigation. `check` returns 0 only for a complete journal
+covering at least 72 hours at 60-second intervals; failed or incomplete runs
+return 1 and malformed input or a mismatched digest returns 2. A short
+successful recording is not a qualifying check. The checksum is not a
+signature; the release digest is supplied by the operator. Keep independent
+records for image identity, actual workload, latency, restarts, memory,
+database errors and outbound traffic. No workload generator is run here.
+
+## Shutdown and limitations
 
 The local Compose volume `aldeci-onprem_state` backs `/app/data` and its
 legacy alias `/app/.fixops_data`. Keep the same Compose project name on
