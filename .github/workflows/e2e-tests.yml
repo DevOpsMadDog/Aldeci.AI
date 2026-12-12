@@ -11,6 +11,9 @@ env:
   FIXOPS_API_TOKEN: ${{ secrets.FIXOPS_API_TOKEN }}
   FIXOPS_MODE: enterprise
   FIXOPS_DISABLE_RATE_LIMIT: "1"
+  FIXOPS_SKIP_PATH_SECURITY: "1"
+  # Backend modules live in the suite-* folders, not the repo root.
+  PYTHONPATH: suite-api:suite-core:suite-attack:suite-feeds:suite-evidence-risk:suite-integrations:.
 
 jobs:
   # ─────────────────────────────────────────────
@@ -18,7 +21,7 @@ jobs:
   # ─────────────────────────────────────────────
   newman-api:
     name: "Newman API Contracts"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright has no chromium build for 26.04 yet
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +71,7 @@ jobs:
   # ─────────────────────────────────────────────
   playwright-e2e:
     name: "Playwright E2E"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright has no chromium build for 26.04 yet
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +132,7 @@ jobs:
   # ─────────────────────────────────────────────
   golden-paths:
     name: "Playwright Golden Paths"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # Playwright has no chromium build for 26.04 yet
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

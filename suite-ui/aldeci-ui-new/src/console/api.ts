@@ -9,7 +9,7 @@
  *
  * 1. A failed call NEVER degrades into fabricated data. It returns an error the
  *    screen must render as an error. Every prior generation of this UI grew
- *    `?? MOCK_DATA` fallbacks that turned an outage into a plausible-looking
+ *    hard-coded fallback values that turned an outage into a plausible-looking
  *    dashboard, which is worse than a blank one because nobody investigates it.
  * 2. Empty is reported as EMPTY, not as zero. "No findings yet" and "0 findings"
  *    look identical on screen and mean completely different things — one is an

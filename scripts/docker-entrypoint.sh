@@ -30,12 +30,33 @@ echo ""
 export FIXOPS_MODE="${FIXOPS_MODE:-enterprise}"
 export FIXOPS_LOG_LEVEL="${FIXOPS_LOG_LEVEL:-warning}"
 
+# Secrets not supplied by the operator are generated once and kept in the
+# data volume (mode 600), so a restart does not invalidate every session
+# and every integration that was configured with the token.
+_SECRET_DIR="${FIXOPS_DATA_DIR:-/app/data}"
+mkdir -p "$_SECRET_DIR" 2>/dev/null || true
+_persisted_secret() {
+    local file="$_SECRET_DIR/$1"
+    if [[ -s "$file" ]]; then
+        cat "$file"
+    else
+        local value
+        value=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+        (umask 077 && printf '%s' "$value" > "$file") 2>/dev/null || true
+        printf '%s' "$value"
+    fi
+}
 if [[ -z "${FIXOPS_JWT_SECRET:-}" ]]; then
-    export FIXOPS_JWT_SECRET=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+    export FIXOPS_JWT_SECRET=$(_persisted_secret .jwt_secret)
 fi
 if [[ -z "${FIXOPS_API_TOKEN:-}" ]]; then
-    export FIXOPS_API_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
-    echo -e "${GREEN}Generated enterprise token: ${FIXOPS_API_TOKEN}${NC}"
+    _new_token=0; [[ -s "$_SECRET_DIR/.api_token" ]] || _new_token=1
+    export FIXOPS_API_TOKEN=$(_persisted_secret .api_token)
+    if [[ "$_new_token" == "1" ]]; then
+        echo -e "${GREEN}Generated enterprise API token (stored in $_SECRET_DIR/.api_token): ${FIXOPS_API_TOKEN}${NC}"
+    else
+        echo -e "${GREEN}Using enterprise API token from $_SECRET_DIR/.api_token${NC}"
+    fi
 fi
 
 # ─── Helper: Start API server and wait for health ────────────

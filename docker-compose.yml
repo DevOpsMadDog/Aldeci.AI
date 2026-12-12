@@ -17,7 +17,7 @@ services:
     ports:
       - "${ALDECI_PORT:-8000}:8000"
     environment:
-      - FIXOPS_API_TOKEN=${FIXOPS_API_TOKEN:-aldeci-demo-token}
+      - FIXOPS_API_TOKEN=${FIXOPS_API_TOKEN:-}
       - FIXOPS_JWT_SECRET=${FIXOPS_JWT_SECRET:-}
       - FIXOPS_MODE=enterprise
       - FIXOPS_DISABLE_RATE_LIMIT=${FIXOPS_DISABLE_RATE_LIMIT:-0}
@@ -71,7 +71,7 @@ services:
     container_name: aldeci-seed-demo
     command: ["python", "scripts/seed_demo_data.py"]
     environment:
-      - FIXOPS_API_TOKEN=${FIXOPS_API_TOKEN:-aldeci-demo-token}
+      - FIXOPS_API_TOKEN=${FIXOPS_API_TOKEN:-}
       - FIXOPS_MODE=enterprise
     volumes:
       - aldeci-data:/app/data
@@ -92,7 +92,7 @@ services:
     container_name: aldeci-trustgraph-init
     command: ["python", "-c", "from core.trustgraph_indexer import run_indexer; stats = run_indexer(); print(f'Indexed {stats[\"total\"]} entities')"]
     environment:
-      - FIXOPS_API_TOKEN=${FIXOPS_API_TOKEN:-aldeci-demo-token}
+      - FIXOPS_API_TOKEN=${FIXOPS_API_TOKEN:-}
       - FIXOPS_MODE=enterprise
     volumes:
       - aldeci-data:/app/data

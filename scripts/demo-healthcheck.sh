@@ -57,7 +57,7 @@ for arg in "$@"; do
             echo ""
             echo "Environment variables:"
             echo "  FIXOPS_PORT         API port (default: 8000)"
-            echo "  ALDECI_UI_PORT      UI port (default: 3001)"
+            echo "  ALDECI_UI_PORT      UI port (default: 3000)"
             echo "  FIXOPS_API_TOKEN    API authentication token"
             echo "  TIMEOUT             Readiness timeout in seconds (default: 30)"
             exit 0
@@ -69,7 +69,7 @@ done
 # ─── Configuration ──────────────────────────────────────────
 HOST="${POSITIONAL_ARGS[0]:-localhost}"
 API_PORT="${FIXOPS_PORT:-8000}"
-UI_PORT="${ALDECI_UI_PORT:-5173}"
+UI_PORT="${ALDECI_UI_PORT:-3000}"  # matches docker-compose.yml ALDECI_UI_PORT default
 API_BASE="http://${HOST}:${API_PORT}"
 UI_BASE="http://${HOST}:${UI_PORT}"
 TIMEOUT="${TIMEOUT:-30}"
@@ -267,7 +267,7 @@ if ! wait_for_api; then
         echo -e "${RED}${BOLD}FAILED:${NC} API server did not start within ${TIMEOUT}s"
         echo -e "${YELLOW}Troubleshooting:${NC}"
         echo "  1. Check if Docker is running: docker info"
-        echo "  2. Check container logs: docker compose -f docker/docker-compose.yml logs fixops"
+        echo "  2. Check container logs: docker compose -f docker-compose.yml logs aldeci"
         echo "  3. Check port conflicts: lsof -i :${API_PORT}"
     fi
     exit 2
@@ -437,8 +437,8 @@ else
         fi
         echo ""
         echo -e "  ${YELLOW}Troubleshooting:${NC}"
-        echo "    docker compose -f docker/docker-compose.yml logs fixops"
-        echo "    docker compose -f docker/docker-compose.yml logs aldeci-ui"
+        echo "    docker compose -f docker-compose.yml logs aldeci"
+        echo "    docker compose -f docker-compose.yml logs aldeci-ui"
     fi
 
     # DEMO-007 startup time gate

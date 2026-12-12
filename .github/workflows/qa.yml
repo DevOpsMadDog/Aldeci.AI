@@ -22,6 +22,10 @@ jobs:
       SKIP_UNIT_TESTS: 'false'
       PYTHONPATH: suite-api:suite-core:suite-attack:suite-feeds:suite-evidence-risk:suite-integrations:.
     steps:
+      # The container image ships without git; checkout falls back to a
+      # tarball without history and the changed-files ratchet cannot diff.
+      - name: Install git
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
