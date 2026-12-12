@@ -11,11 +11,16 @@
 const href = typeof window !== "undefined" ? window.location.href : "http://localhost/";
 
 export const APP_ROOT: URL = new URL(import.meta.env.BASE_URL || "/", href);
+// Portable bundles can be served from an object store without an index
+// rewrite. Preserve the exact entry file on the server; route in the hash.
+export const PORTABLE = import.meta.env.BASE_URL === "./";
+export const APP_ENTRY = new URL(PORTABLE ? href : APP_ROOT.href);
+APP_ENTRY.hash = "";
 
 // Static hosts and proxies often land on ".../index.html"; the router would
 // treat that file name as a route and show a 404. Normalise it to the
 // directory before the router reads the location.
-if (typeof window !== "undefined" && /\/index\.html$/.test(window.location.pathname)) {
+if (!PORTABLE && typeof window !== "undefined" && /\/index\.html$/.test(window.location.pathname)) {
   try {
     window.history.replaceState(
       window.history.state,

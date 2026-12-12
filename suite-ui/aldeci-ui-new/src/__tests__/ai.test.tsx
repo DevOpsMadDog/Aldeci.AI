@@ -7,6 +7,7 @@ import { renderPage, mockQueryResult, mockMutationResult } from "./test-utils";
 
 const mocks: Record<string, any> = {
   useCopilotAgents: vi.fn(),
+  useCopilotSessions: vi.fn(),
   useCopilotChat: vi.fn(),
   useSystemHealth: vi.fn(),
 };
@@ -46,6 +47,7 @@ vi.mock("recharts", () => {
 
 beforeEach(() => {
   mocks.useCopilotAgents.mockReturnValue(mockQueryResult({ agents: [] }));
+  mocks.useCopilotSessions.mockReturnValue(mockQueryResult([]));
   mocks.useCopilotChat.mockReturnValue(mockMutationResult());
   mocks.useSystemHealth.mockReturnValue(mockQueryResult({ status: "healthy", services: [] }));
 });
@@ -55,6 +57,7 @@ describe("CopilotDashboard", () => {
     const P = (await import("@/pages/ai/CopilotDashboard")).default;
     renderPage(<P />);
     expect(screen.getByText("AI Copilot")).toBeInTheDocument();
+    expect(screen.getByText("No past sessions yet.")).toBeInTheDocument();
   });
 });
 

@@ -163,6 +163,12 @@ jobs:
         working-directory: suite-ui/aldeci-ui-new
         run: npx playwright install --with-deps chromium
 
+      - name: Test on-prem production bundle with independent metadata reviewers
+        working-directory: suite-ui/aldeci-ui-new
+        run: |
+          npm run build
+          node e2e/metadata-local.mjs
+
       - name: Run Golden Paths
         working-directory: suite-ui/aldeci-ui-new
         run: npm run e2e:golden -- --reporter=list,html
@@ -185,4 +191,3 @@ jobs:
             suite-ui/aldeci-ui-new/test-results/**/*.png
             suite-ui/aldeci-ui-new/test-results/**/trace.zip
           if-no-files-found: ignore
-

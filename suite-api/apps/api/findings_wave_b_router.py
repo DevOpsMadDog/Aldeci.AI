@@ -46,6 +46,7 @@ from typing import Any, Dict, List, Optional
 from apps.api.auth_deps import api_key_auth
 from apps.api.console_portfolio import router as portfolio_router
 from apps.api.dependencies import get_org_id
+from apps.api.metadata_quality import router as metadata_router
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 
@@ -53,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Wave B — Findings/Risk/Scoring"])
 router.include_router(portfolio_router)
+router.include_router(metadata_router)
 
 
 # ---------------------------------------------------------------------------

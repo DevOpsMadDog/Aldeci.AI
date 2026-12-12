@@ -1,0 +1,45 @@
+name: aldeci-onprem
+
+services:
+  aldeci:
+    image: "${ALDECI_IMAGE:?set ALDECI_IMAGE to a preloaded production image}"
+    pull_policy: never
+    command: ["api-only"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks: [local]
+    environment:
+      ENVIRONMENT: production
+      FIXOPS_MODE: enterprise
+      FIXOPS_WORKERS: "1"
+      FIXOPS_ALLOWED_ORIGINS: "http://127.0.0.1:8000"
+      FIXOPS_API_TOKEN: "${FIXOPS_API_TOKEN:?supply FIXOPS_API_TOKEN externally}"
+      FIXOPS_JWT_SECRET: "${FIXOPS_JWT_SECRET:?supply FIXOPS_JWT_SECRET externally}"
+      FIXOPS_AIRGAP_MODE: enforced
+      FIXOPS_DISABLE_TELEMETRY: "1"
+      OTEL_SDK_DISABLED: "true"
+      FIXOPS_USE_COUNCIL: "0"
+      ALDECI_SEED_DEMO: "0"
+      FIXOPS_DATA_DIR: /app/data
+      FIXOPS_DATA_ROOT_ALLOWLIST: /app/data
+      ALDECI_DATA_ROOT: /app/data
+    volumes:
+      - state:/app/data
+      # Legacy relative paths must see the same stores, not a second copy.
+      - state:/app/.fixops_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 5
+
+networks:
+  local:
+    driver: bridge
+    internal: true
+
+volumes:
+  state:
+    driver: local

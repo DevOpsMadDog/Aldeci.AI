@@ -1,0 +1,87 @@
+# ALDECI metadata quality
+
+Use **Governance > Metadata quality** at `/console/metadata` to measure whether
+local open records have enough information for a handoff. A missing assignment
+describes the record, not the organization's actual ownership. The workflow
+does not contact the assets, execute user input or change source records.
+
+## Accounts
+
+Use site-managed identities with a stable unique user ID and the same tenant as
+the inventory. For managed keys, an authorized administrator uses the existing
+`POST /api/v1/auth/keys` operation for that tenant. Specify a distinct `user_id`,
+`name`, `role`, `scopes` and site-approved `ttl_days` for each person. The tenant
+comes from the administrator's credential, not a body or header override.
+Check the returned organization before distribution. Deliver the one-time
+value using the site's secret manager. Never use one shared identity or put a
+credential in this repository, browser URL, report or ticket.
+
+| Function | Suggested role | Explicit scopes |
+| --- | --- | --- |
+| Read and preview | viewer | `read:findings` |
+| Propose | security_analyst | `read:findings`, `metadata:propose` |
+| Decide | security_analyst | `read:findings`, `metadata:review` |
+
+The metadata scopes are local to this workflow. They do not add a general
+inventory-write scope. Existing named analysts with findings write rights
+can propose; named administrators with read and write access can also review.
+An operator token without a named user can read but cannot propose or review.
+Two IDs are not proof of two humans: enforce individual identity, provisioning
+controls and separation of duties through your organization's access process.
+The console's persona selector affects navigation, not authorization.
+
+## First decision
+
+1. Start with approved local inventory. An empty tenant is not proof of
+   completeness; it cannot activate a rule. This screen always evaluates
+   **all open records in the authenticated tenant**, not an overview filter.
+2. As author, choose one or more of assignee, source tool and asset ID.
+   Enter a name and a whole number of days from 1 through 3,650. Preview.
+   A blank or a placeholder such as `unknown` is missing. Last-seen dates
+   with no time zone, a parsing error or over five minutes of future skew
+   are invalid, not stale. A record is counted once in the total with gaps
+   even if it contributes to several checks.
+3. Submit the preview for review. The service recomputes it inside the write
+   transaction. A different person opens the pending proposal, previews it,
+   records a short reason without sensitive text and approves or rejects it.
+   If inputs or age classification changed, reject and resubmit a fresh preview.
+   The service limits each tenant to 25 pending versions and one active version.
+4. As reader, refresh. Compare the current gap fraction with the approval
+   baseline. Records can enter or leave scope; a falling count alone is not
+   evidence that assignments were corrected. Return to the source of record
+   to verify the change. The console shows the latest 20 review decisions.
+5. To revisit a previous version choose **Use vN as draft**. This replaces
+   the unsaved editor contents, not the active policy. Preview, submit and
+   obtain a new approval. A rejection never displaces an active rule.
+
+## Record handling
+
+The authenticated base is `/api/v1/findings/console/metadata`. GET returns the
+current state. POST `/preview` accepts a rule; POST `/proposals` accepts the rule
+and preview snapshot. POST `/review` takes a version, proposal digest, decision
+and reason. Use the console or the local OpenAPI schema for request models.
+Conflicts return 409; do not blindly retry a decision. If the history cannot
+be verified, suspend changes and investigate before restoring a known copy.
+
+Exports contain rule details, timestamps, totals, checks, snapshot identifiers,
+an approval baseline when applicable, and up to ten example IDs and gap labels.
+Protect exports as internal data. Source descriptions and record payloads are
+not exported. The event history is in the local findings database, alongside
+the inventory. SHA-256 chaining detects accidental changes but does not prove
+authenticity or protect against a privileged rewrite or truncation.
+
+## Acceptance test
+
+On an isolated build host with Python dependencies, Node and Playwright Chromium
+installed, run from `suite-ui/aldeci-ui-new`:
+
+```sh
+npm ci
+npm run build
+node e2e/metadata-local.mjs
+```
+
+This is a build-time test, not an installation step. It uses a new temporary
+data root, local test identities and 10,000 disposable records. The runner
+rejects nonlocal HTTP requests from the pages under test. This is not a
+whole-host egress test. Do not load the test database on a customer host.

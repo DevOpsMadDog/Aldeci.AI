@@ -90,9 +90,8 @@ ENV FIXOPS_MODE=enterprise \
     PYTHONPATH=/app/suite-api:/app/suite-core:/app/suite-attack:/app/suite-feeds:/app/suite-evidence-risk:/app/suite-integrations:/app
 
 # Health check
-HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
+HEALTHCHECK --interval=10s --timeout=5s --start-period=180s --retries=5 \
     CMD curl -sf http://localhost:8000/health || exit 1
 
 ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
 CMD ["api-only"]
-

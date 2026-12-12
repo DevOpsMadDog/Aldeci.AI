@@ -53,7 +53,7 @@ if [[ -z "${FIXOPS_API_TOKEN:-}" ]]; then
     _new_token=0; [[ -s "$_SECRET_DIR/.api_token" ]] || _new_token=1
     export FIXOPS_API_TOKEN=$(_persisted_secret .api_token)
     if [[ "$_new_token" == "1" ]]; then
-        echo -e "${GREEN}Generated enterprise API token (stored in $_SECRET_DIR/.api_token): ${FIXOPS_API_TOKEN}${NC}"
+        echo -e "${GREEN}Generated enterprise API token. Retrieve it through the local operator account.${NC}"
     else
         echo -e "${GREEN}Using enterprise API token from $_SECRET_DIR/.api_token${NC}"
     fi

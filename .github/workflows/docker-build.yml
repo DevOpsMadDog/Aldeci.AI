@@ -261,7 +261,7 @@ jobs:
         if: always()
         run: docker compose -f docker-compose.yml down -v
 
-  # Air-gapped deployment test (MOAT 3: $2.3B defense/gov market)
+  # Exercise the actual isolated deployment profile, not the general stack.
   air-gapped-test:
     needs: build
     runs-on: ubuntu-latest
@@ -274,22 +274,19 @@ jobs:
       - name: Build air-gapped image
         run: docker build -f Dockerfile -t aldeci:local .
 
-      - name: Run air-gapped test
+      - name: Run local-only deployment check
+        working-directory: deploy/onprem
         run: |
-          ALDECI_IMAGE=aldeci:local docker compose -f docker-compose.yml up -d --no-build aldeci
-          # Wait for healthy
-          for i in {1..180}; do
-            HEALTH=$(docker inspect --format='{{.State.Health.Status}}' aldeci-api 2>/dev/null) || HEALTH="unknown"
-            [[ "$HEALTH" == "healthy" ]] && break
-            [[ $i -eq 180 ]] && { docker compose -f docker-compose.yml logs aldeci; exit 1; }
-            sleep 1
-          done
-          # Validate key API endpoint
-          curl -sf http://localhost:8000/health
-        env:
-          FIXOPS_API_TOKEN: ci-test-token
-          FIXOPS_JWT_SECRET: ci-jwt-secret-for-testing-only
-
-      - name: Teardown
-        if: always()
-        run: docker compose -f docker-compose.yml down -v
+          set -euo pipefail
+          export ALDECI_IMAGE=aldeci:local
+          export FIXOPS_API_TOKEN=$(openssl rand -hex 32)
+          export FIXOPS_JWT_SECRET=$(openssl rand -hex 48)
+          ./preflight.sh
+          stack=(docker compose --env-file /dev/null -f compose.yml)
+          trap '"${stack[@]}" down -v' EXIT
+          "${stack[@]}" up -d --no-build --pull never --wait --wait-timeout 270
+          test "$(docker network inspect --format '{{.Internal}}' aldeci-onprem_local)" = true
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8000/console/metadata | grep 'id="root"'
+          curl -fsS -H "X-API-Key: $FIXOPS_API_TOKEN" http://127.0.0.1:8000/api/v1/findings/console/metadata |
+            python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["active"] is None and not r["can_review"]'

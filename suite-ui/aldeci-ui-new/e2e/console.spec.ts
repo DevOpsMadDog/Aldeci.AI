@@ -67,7 +67,7 @@ test.describe("Console golden path", () => {
 
     const serverErrors: string[] = [];
     page.on("response", (r) => {
-      if (r.url().includes("/api/") && r.status() >= 500 && r.status() !== 503) {
+      if (r.url().includes("/api/") && r.status() >= 500) {
         serverErrors.push(`${r.status()} ${new URL(r.url()).pathname}`);
       }
     });
@@ -103,13 +103,18 @@ test.describe("Console golden path", () => {
     await page.getByLabel("Search findings").fill(MARKER);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.getByText("1 record", { exact: true })).toBeVisible();
-    await expect(page.locator("summary").filter({hasText: MARKER})).toBeVisible();
+    await expect(page.locator("summary").filter({ hasText: MARKER })).toBeVisible();
 
     for (const flow of ["ingest", "decide", "prove", "declare", "comply", "connect", "coverage", "operate"]) {
       await page.goto(`/console/${flow}`);
       await page.waitForLoadState("networkidle", { timeout: 45_000 }).catch(() => {});
       await expect(page.locator("main")).not.toBeEmpty();
       await expect(page.getByRole("heading", { name: "Sign in" })).toHaveCount(0);
+      if (flow === "coverage") {
+        const cloud = page.getByRole("listitem").filter({ hasText: "Cloud posture (CSPM)" });
+        await expect(cloud).toContainText(/Needs a source|Active/i);
+        await expect(page.getByText("Findings inventory", { exact: true })).toBeVisible();
+      }
     }
 
     expect(serverErrors, "API 5xx responses while walking the console").toEqual([]);

@@ -3,17 +3,18 @@
 These tests run entirely in-process (no Docker required).
 """
 
-import os
+import fnmatch
 import re
+import runpy
+import shlex
 import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from unittest import mock
 
-import pytest
+import yaml
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 REPO_ROOT = Path(__file__).parent.parent
@@ -28,6 +29,7 @@ COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 def _read(path: Path) -> str:
     return path.read_text()
 
@@ -35,6 +37,7 @@ def _read(path: Path) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 # Group 1: File existence & permissions
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 class TestFileExistence:
     def test_entrypoint_exists(self):
@@ -58,12 +61,15 @@ class TestFileExistence:
 
     def test_quick_start_is_shell_script(self):
         content = _read(QUICK_START_SH)
-        assert content.startswith("#!/bin/bash"), "quick-start.sh must start with #!/bin/bash"
+        assert content.startswith(
+            "#!/bin/bash"
+        ), "quick-start.sh must start with #!/bin/bash"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Group 2: Entrypoint content / behaviour checks
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 class TestEntrypointContent:
     def setup_method(self):
@@ -83,7 +89,9 @@ class TestEntrypointContent:
 
     def test_seed_runs_only_when_flag_set(self):
         # Must guard seed behind ALDECI_SEED_DEMO check
-        assert 'ALDECI_SEED_DEMO:-0' in self.content or 'ALDECI_SEED_DEMO' in self.content
+        assert (
+            "ALDECI_SEED_DEMO:-0" in self.content or "ALDECI_SEED_DEMO" in self.content
+        )
 
     def test_starts_uvicorn(self):
         assert "uvicorn" in self.content
@@ -118,6 +126,7 @@ class TestEntrypointContent:
 # Group 3: Entrypoint bash syntax check
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class TestEntrypointSyntax:
     def test_bash_syntax_valid(self):
         result = subprocess.run(
@@ -139,6 +148,7 @@ class TestEntrypointSyntax:
 # ─────────────────────────────────────────────────────────────────────────────
 # Group 4: Nginx config content checks
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 class TestNginxConfig:
     def setup_method(self):
@@ -181,6 +191,7 @@ class TestNginxConfig:
 # Group 5: docker-compose.yml checks
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class TestDockerCompose:
     def setup_method(self):
         self.content = _read(COMPOSE_FILE)
@@ -198,8 +209,9 @@ class TestDockerCompose:
         # old hardcoded `trustgraph-init` anchor over-read into seed-demo-data's (correct)
         # profiles: and false-flagged aldeci-ui.)
         import re
+
         ui_section_start = self.content.find("aldeci-ui:")
-        rest = self.content[ui_section_start + len("aldeci-ui:"):]
+        rest = self.content[ui_section_start + len("aldeci-ui:") :]
         m = re.search(r"\n  [A-Za-z0-9_-]+:", rest)  # next 2-space-indent top-level key
         ui_section = rest[: m.start()] if m else rest
         assert "profiles:" not in ui_section, "aldeci-ui must not be behind a profile"
@@ -233,105 +245,141 @@ class TestDockerCompose:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Group 6: seed_demo_data.py logic
+# Group 6: production startup vs. explicitly requested demo fixtures
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class TestSeedDemoData:
-    """Import and exercise seed_demo_data.py in-process with a temp data dir."""
+    """The root image uses scripts/, not the legacy docker/ entrypoint."""
 
-    def _import_seed(self, data_dir: Path):
-        """Import seed_demo_data with DATA_DIR patched to a temp dir."""
-        import importlib
-        import importlib.util
+    def test_production_image_starts_api_only(self):
+        dockerfile = _read(REPO_ROOT / "Dockerfile")
+        entrypoint = "scripts/docker-entrypoint.sh"
+        assert f"COPY {entrypoint} ./{entrypoint}" in dockerfile
+        assert re.findall(r"(?m)^ENTRYPOINT\s+(.+)$", dockerfile) == [
+            f'["/app/{entrypoint}"]'
+        ]
+        assert re.findall(r"(?m)^CMD\s+(.+)$", dockerfile) == ['["api-only"]']
 
-        spec = importlib.util.spec_from_file_location("seed_demo_data", str(SEED_SCRIPT))
-        mod = importlib.util.module_from_spec(spec)
-        # Patch DATA_DIR before exec
-        with mock.patch.dict(os.environ, {"FIXOPS_DATA_DIR": str(data_dir)}):
-            spec.loader.exec_module(mod)
-        return mod
+    def test_production_image_excludes_demo_seeder(self):
+        dockerfile = _read(REPO_ROOT / "Dockerfile")
+        instructions = "\n".join(
+            line
+            for line in dockerfile.splitlines()
+            if not line.lstrip().startswith("#")
+        )
+        assert not re.search(r"seed[_-]demo|ALDECI_SEED_DEMO", instructions, re.I)
+        # Broad copies would include the seeder even without naming it.
+        for args in re.findall(r"(?im)^(?:COPY|ADD)\s+(.+)$", instructions):
+            for src in shlex.split(args)[:-1]:
+                if src.startswith("--"):
+                    continue
+                src = src.removeprefix("./").rstrip("/")
+                assert src not in {"", ".", "scripts"}
+                assert not fnmatch.fnmatchcase("scripts/seed_demo_data.py", src)
 
-    def test_seed_idempotent_skips_on_marker(self, tmp_path):
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        mod.SEED_MARKER.write_text("2026-01-01T00:00:00+00:00")
-        # Should return 0 without doing anything
-        result = mod.main()
-        assert result == 0
+    def test_onprem_forces_production_without_seed_flag_override(self):
+        services = yaml.safe_load(_read(REPO_ROOT / "deploy/onprem/compose.yml"))[
+            "services"
+        ]
+        env = services["aldeci"]["environment"]
+        assert env["ENVIRONMENT"] == "production"
+        assert env["ALDECI_SEED_DEMO"] == "0"
 
-    def test_seed_creates_marker_file(self, tmp_path):
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        # Run with no DBs present (skip paths)
-        mod.main()
-        assert mod.SEED_MARKER.exists()
+    def test_onprem_starts_only_api_without_fixture_mounts(self):
+        services = yaml.safe_load(_read(REPO_ROOT / "deploy/onprem/compose.yml"))[
+            "services"
+        ]
+        assert set(services) == {"aldeci"}
+        api = services["aldeci"]
+        assert api["command"] == ["api-only"]
+        assert "entrypoint" not in api
+        assert set(api["volumes"]) == {"state:/app/data", "state:/app/.fixops_data"}
 
-    def test_seed_findings_inserts_rows(self, tmp_path):
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        # Pre-create analytics.db so seed_findings can insert
-        db_path = tmp_path / "analytics.db"
-        with sqlite3.connect(str(db_path)) as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS stub (x INT)")
-        mod.seed_findings()
-        with sqlite3.connect(str(db_path)) as conn:
-            count = conn.execute("SELECT COUNT(*) FROM demo_findings").fetchone()[0]
-        assert count == 5
+    def test_production_entrypoint_has_no_seed_hook(self):
+        script = _read(REPO_ROOT / "scripts/docker-entrypoint.sh")
+        commands = "\n".join(
+            line for line in script.splitlines() if not line.lstrip().startswith("#")
+        )
+        assert not re.search(
+            r"ALDECI_SEED_DEMO|seed[_-]demo|scripts/seed", commands, re.I
+        )
 
-    def test_seed_assets_inserts_rows(self, tmp_path):
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        db_path = tmp_path / "inventory.db"
-        with sqlite3.connect(str(db_path)) as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS stub (x INT)")
-        mod.seed_assets()
-        with sqlite3.connect(str(db_path)) as conn:
-            count = conn.execute("SELECT COUNT(*) FROM demo_assets").fetchone()[0]
-        assert count == 7
+    def test_api_only_does_not_launch_enterprise_demo(self):
+        script = _read(REPO_ROOT / "scripts/docker-entrypoint.sh")
+        api = re.search(r"(?ms)^\s*api-only\)(.*?)^\s*;;", script)
+        assert api and "start_api_server" in api.group(1)
+        assert "demo" not in api.group(1).lower()
+        assert "enterprise-e2e-demo.sh" not in script[: api.start()]
 
-    def test_seed_audit_inserts_rows(self, tmp_path):
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        db_path = tmp_path / "audit.db"
-        with sqlite3.connect(str(db_path)) as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS stub (x INT)")
-        mod.seed_audit_events()
-        with sqlite3.connect(str(db_path)) as conn:
-            count = conn.execute("SELECT COUNT(*) FROM demo_audit_events").fetchone()[0]
-        assert count == 5
+    def test_fixture_service_requires_explicit_seed_profile(self):
+        services = yaml.safe_load(_read(COMPOSE_FILE))["services"]
+        fixture = services["seed-demo-data"]
+        assert fixture["profiles"] == ["seed"]
+        assert fixture["command"] == ["python", "scripts/seed_demo_data.py"]
+        assert fixture["depends_on"]["aldeci"]["condition"] == "service_healthy"
+        for service in services.values():
+            if not service.get("profiles"):
+                assert "seed-demo-data" not in service.get("depends_on", {})
+                assert "seed_demo_data.py" not in str(service.get("command", ""))
 
-    def test_seed_findings_idempotent(self, tmp_path):
-        """Calling seed_findings twice should not duplicate rows."""
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        db_path = tmp_path / "analytics.db"
-        with sqlite3.connect(str(db_path)) as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS stub (x INT)")
-        mod.seed_findings()
-        mod.seed_findings()
-        with sqlite3.connect(str(db_path)) as conn:
-            count = conn.execute("SELECT COUNT(*) FROM demo_findings").fetchone()[0]
-        assert count == 5
+    def test_fixture_rerun_does_not_reinsert_records(self, tmp_path, monkeypatch):
+        # Replace imports before loading the script: real constructors open stores
+        # outside FIXOPS_DATA_DIR. Also isolate its sys.path mutations and cwd.
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "path", sys.path.copy())
+        fail_db = mock.Mock(side_effect=AssertionError("unexpected DB access"))
+        monkeypatch.setattr(sqlite3, "connect", fail_db)
 
-    def test_seed_skips_when_no_db(self, tmp_path, capsys):
-        """seed_findings should skip gracefully if DB doesn't exist."""
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        # Don't create any DB files
-        mod.seed_findings()  # should not raise
-        captured = capsys.readouterr()
-        assert "SKIP" in captured.out
+        def engine(module, name):
+            stub = mock.Mock()
+            monkeypatch.setitem(sys.modules, f"core.{module}", stub)
+            return getattr(stub, name)
 
-    def test_main_returns_zero_on_success(self, tmp_path):
-        mod = self._import_seed(tmp_path)
-        mod.DATA_DIR = tmp_path
-        mod.SEED_MARKER = tmp_path / ".demo_seeded"
-        result = mod.main()
-        assert result == 0
+        findings = engine(
+            "security_findings_engine", "SecurityFindingsEngine"
+        ).return_value
+        incidents = engine(
+            "incident_response_engine", "IncidentResponseEngine"
+        ).return_value
+        reports = engine(
+            "executive_reporting_engine", "ExecutiveReportingEngine"
+        ).return_value
+        compliance = engine("compliance_engine", "ComplianceAutomationEngine")
+        compliance.return_value.collect_evidence.return_value = []
+        seed = runpy.run_path(str(SEED_SCRIPT))
+        org = "demo-org-001"
+        findings.list_findings.return_value = []
+        incidents.list_incidents.return_value = []
+        reports.list_reports.return_value = []
+
+        seed["main"]()
+        assert findings.record_finding.call_count == 15
+        assert incidents.create_incident.call_count == 3
+        assert reports.create_report.call_count == 2
+        compliance.assert_called_once_with(org_id=org)
+        controls = [
+            mock.call(framework="SOC2", control_id=c) for c in seed["SOC2_CONTROLS"]
+        ]
+        assert len(controls) == 5
+        assert compliance.return_value.collect_evidence.call_args_list == controls
+
+        # Replay actual first-pass writes as existing records, not the definitions.
+        for write, read in (
+            (findings.record_finding, findings.list_findings),
+            (incidents.create_incident, incidents.list_incidents),
+            (reports.create_report, reports.list_reports),
+        ):
+            assert all(call.kwargs["org_id"] == org for call in write.call_args_list)
+            read.return_value = [
+                call.kwargs.get("data", call.kwargs) for call in write.call_args_list
+            ]
+            write.reset_mock()
+
+        seed["main"]()
+        findings.record_finding.assert_not_called()
+        incidents.create_incident.assert_not_called()
+        reports.create_report.assert_not_called()
+        # The script delegates evidence deduplication to the engine.
+        assert compliance.return_value.collect_evidence.call_args_list == controls * 2
+        fail_db.assert_not_called()

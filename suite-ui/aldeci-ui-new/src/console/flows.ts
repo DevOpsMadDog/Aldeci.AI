@@ -1,5 +1,5 @@
 /**
- * An overview, nine workflows, and the relevant roles.
+ * The overview, workflows, and their relevant roles.
  *
  * Navigation is organised around what a person came here to DO, not around the
  * shape of the backend. That inversion is the whole point: 300 screens grew
@@ -107,6 +107,14 @@ export const FLOWS: Flow[] = [
     hotkey: "6",
   },
   {
+    id: "metadata",
+    label: "Metadata quality",
+    purpose: "Check required fields and last-seen dates across all open records in this tenant.",
+    personas: PERSONAS.map((p) => p.id),
+    endpoints: ["/api/v1/findings/console/metadata"],
+    hotkey: "m",
+  },
+  {
     id: "connect",
     label: "Connect systems",
     purpose: "Scanners, SIEM, EDR and threat feeds — what is wired, and what is live.",
@@ -125,7 +133,7 @@ export const FLOWS: Flow[] = [
   {
     id: "coverage",
     label: "See what we scan",
-    purpose: "Every capability this deployment has, and whether it is answering right now.",
+    purpose: "Data availability and service status across all tenant assets.",
     // The first screen an evaluator wants and the last one we built. Nine
     // capabilities were live and invisible; this is where they became visible.
     personas: ["executive", "admin", "analyst", "compliance", "supply-chain"],
@@ -133,7 +141,7 @@ export const FLOWS: Flow[] = [
       "/api/v1/sast/summary",
       "/api/v1/secrets/",
       "/api/v1/iac/summary",
-      "/api/v1/cspm/posture",
+      "/api/v1/cspm/baseline-diff",
       "/api/v1/sbom/stats",
       "/api/v1/dast/stats",
       "/api/v1/reachability/stats",

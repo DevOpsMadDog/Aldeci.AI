@@ -1,6 +1,6 @@
 import axios from "axios";
 import { API_BASE_URL } from "./api-config";
-import { APP_ROOT } from "./app-root";
+import { APP_ENTRY, PORTABLE } from "./app-root";
 
 type AuthStrategy = "token" | "jwt";
 
@@ -176,7 +176,7 @@ api.interceptors.response.use(
         clearJwtTokens();
         setStoredAuthToken(null);
         const next = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.assign(new URL(`?next=${next}`, APP_ROOT).href);
+        window.location.assign(PORTABLE ? APP_ENTRY.href : new URL(`?next=${next}`, APP_ENTRY).href);
         return Promise.reject(err);
       }
     }
@@ -188,7 +188,7 @@ api.interceptors.response.use(
       const next = encodeURIComponent(window.location.pathname + window.location.search);
       clearJwtTokens();
       setStoredAuthToken(null);
-      window.location.assign(new URL(`?next=${next}`, APP_ROOT).href);
+      window.location.assign(PORTABLE ? APP_ENTRY.href : new URL(`?next=${next}`, APP_ENTRY).href);
     }
 
     return Promise.reject(err);

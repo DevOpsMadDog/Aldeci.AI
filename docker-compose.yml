@@ -22,7 +22,7 @@ services:
       - FIXOPS_MODE=enterprise
       - FIXOPS_DISABLE_RATE_LIMIT=${FIXOPS_DISABLE_RATE_LIMIT:-0}
       - FIXOPS_USE_COUNCIL=${FIXOPS_USE_COUNCIL:-0}
-      - ALDECI_SEED_DEMO=${ALDECI_SEED_DEMO:-1}
+      - ALDECI_SEED_DEMO=${ALDECI_SEED_DEMO:-0}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
@@ -36,7 +36,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-      start_period: 30s
+      start_period: 180s
     restart: unless-stopped
     deploy:
       resources:
@@ -175,4 +175,3 @@ volumes:
   aldeci-state:
   dtrack-data:
   n8n_data:
-

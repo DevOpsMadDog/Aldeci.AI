@@ -9,7 +9,7 @@
  */
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { APP_ROOT } from "./app-root";
+import { APP_ENTRY } from "./app-root";
 import {
   authApi,
   buildApiUrl,
@@ -265,7 +265,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error("That API key was rejected. Check the key and try again.");
       }
       if (!res.ok) {
-        throw new Error(`Could not reach the FixOps API (HTTP ${res.status}). Is the server running?`);
+        throw new Error(`Could not reach the ALDECI API (HTTP ${res.status}). Is the server running?`);
       }
       const me = await res.json();
       const apiUser: AuthUser = {
@@ -282,7 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       // Network failure surfaces as a TypeError from fetch — make it readable.
       if (err instanceof TypeError) {
-        throw new Error("Could not reach the FixOps API. Is the server running?");
+        throw new Error("Could not reach the ALDECI API. Is the server running?");
       }
       throw err;
     } finally {
@@ -296,7 +296,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStoredAuthStrategy("token");
     persistUser(null);
     setUser(null);
-    if (import.meta.env.VITE_LEGACY_UI === "1") window.location.assign(APP_ROOT.href);
+    if (import.meta.env.VITE_LEGACY_UI === "1") window.location.assign(APP_ENTRY.href);
   }, []);
 
   const hasRole = useCallback((...roles: UserRole[]) => {

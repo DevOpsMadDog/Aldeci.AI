@@ -29,13 +29,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 def _make_engine(tmp_path):
     from core.cloud_cost_security_engine import CloudCostSecurityEngine
+
     db = os.path.join(str(tmp_path), f"cloud_cost_{uuid.uuid4().hex}.db")
     return CloudCostSecurityEngine(db_path=db)
 
 
 class _FakeCostExplorer:
-    def __init__(self, status: str = "ok", snapshots: List[Dict[str, Any]] = None,
-                 error: str = ""):
+    def __init__(
+        self,
+        status: str = "ok",
+        snapshots: List[Dict[str, Any]] = None,
+        error: str = "",
+    ):
         self._status = status
         self._snapshots = snapshots or []
         self._error = error
@@ -64,11 +69,19 @@ class _FakeCostExplorer:
 
 def test_returns_org_registered_when_snapshots_exist(tmp_path):
     eng = _make_engine(tmp_path)
-    eng.record_snapshot("acme", {
-        "account_id": "111", "provider": "aws", "service_name": "EC2",
-        "region": "us-east-1", "cost_usd": 100.0, "previous_cost_usd": 50.0,
-        "change_pct": 100.0, "snapshot_date": "2026-05-02",
-    })
+    eng.record_snapshot(
+        "acme",
+        {
+            "account_id": "111",
+            "provider": "aws",
+            "service_name": "EC2",
+            "region": "us-east-1",
+            "cost_usd": 100.0,
+            "previous_cost_usd": 50.0,
+            "change_pct": 100.0,
+            "snapshot_date": "2026-05-02",
+        },
+    )
     out = eng.list_snapshots_with_cost_explorer_fallback("acme")
     assert out["source"] == "org_registered"
     assert out["total"] == 1
@@ -77,8 +90,13 @@ def test_returns_org_registered_when_snapshots_exist(tmp_path):
 
 def test_returns_needs_credentials_when_no_data_and_no_creds(tmp_path, monkeypatch):
     eng = _make_engine(tmp_path)
-    for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE",
-              "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"):
+    for k in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_PROFILE",
+        "AWS_ROLE_ARN",
+        "AWS_WEB_IDENTITY_TOKEN_FILE",
+    ):
         monkeypatch.delenv(k, raising=False)
     out = eng.list_snapshots_with_cost_explorer_fallback("brand-new-org")
     assert out["snapshots"] == []
@@ -92,18 +110,31 @@ def test_projects_cost_explorer_rows_with_anomaly_flag(tmp_path):
     fake = _FakeCostExplorer(
         status="ok",
         snapshots=[
-            {"account_id": "111", "provider": "aws",
-             "service_name": "Amazon EC2", "region": "us-east-1",
-             "cost_usd": 1000.0, "previous_cost_usd": 200.0,
-             "change_pct": 400.0, "snapshot_date": "2026-05-02"},
-            {"account_id": "111", "provider": "aws",
-             "service_name": "Amazon S3", "region": "us-east-1",
-             "cost_usd": 50.0, "previous_cost_usd": 45.0,
-             "change_pct": 11.0, "snapshot_date": "2026-05-02"},
+            {
+                "account_id": "111",
+                "provider": "aws",
+                "service_name": "Amazon EC2",
+                "region": "us-east-1",
+                "cost_usd": 1000.0,
+                "previous_cost_usd": 200.0,
+                "change_pct": 400.0,
+                "snapshot_date": "2026-05-02",
+            },
+            {
+                "account_id": "111",
+                "provider": "aws",
+                "service_name": "Amazon S3",
+                "region": "us-east-1",
+                "cost_usd": 50.0,
+                "previous_cost_usd": 45.0,
+                "change_pct": 11.0,
+                "snapshot_date": "2026-05-02",
+            },
         ],
     )
     out = eng.list_snapshots_with_cost_explorer_fallback(
-        "acme", cost_connector=fake,
+        "acme",
+        cost_connector=fake,
     )
     assert out["source"] == "aws_cost_explorer"
     assert out["total"] == 2
@@ -122,7 +153,8 @@ def test_connector_api_error_returns_envelope(tmp_path):
     eng = _make_engine(tmp_path)
     fake = _FakeCostExplorer(status="api_error", error="ThrottlingException")
     out = eng.list_snapshots_with_cost_explorer_fallback(
-        "acme", cost_connector=fake,
+        "acme",
+        cost_connector=fake,
     )
     assert out["source"] == "connector_error"
     assert "ThrottlingException" in out["error"]
@@ -133,22 +165,38 @@ def test_filters_account_id_and_anomaly_against_derived_rows(tmp_path):
     fake = _FakeCostExplorer(
         status="ok",
         snapshots=[
-            {"account_id": "111", "service_name": "EC2", "region": "us-east-1",
-             "cost_usd": 100.0, "previous_cost_usd": 10.0, "change_pct": 900.0,
-             "snapshot_date": "2026-05-02"},
-            {"account_id": "222", "service_name": "S3", "region": "us-east-1",
-             "cost_usd": 5.0, "previous_cost_usd": 5.0, "change_pct": 0.0,
-             "snapshot_date": "2026-05-02"},
+            {
+                "account_id": "111",
+                "service_name": "EC2",
+                "region": "us-east-1",
+                "cost_usd": 100.0,
+                "previous_cost_usd": 10.0,
+                "change_pct": 900.0,
+                "snapshot_date": "2026-05-02",
+            },
+            {
+                "account_id": "222",
+                "service_name": "S3",
+                "region": "us-east-1",
+                "cost_usd": 5.0,
+                "previous_cost_usd": 5.0,
+                "change_pct": 0.0,
+                "snapshot_date": "2026-05-02",
+            },
         ],
     )
     only_111 = eng.list_snapshots_with_cost_explorer_fallback(
-        "acme", account_id="111", cost_connector=fake,
+        "acme",
+        account_id="111",
+        cost_connector=fake,
     )
     assert only_111["total"] == 1
     assert only_111["snapshots"][0]["service_name"] == "EC2"
 
     only_anom = eng.list_snapshots_with_cost_explorer_fallback(
-        "acme", anomaly=True, cost_connector=fake,
+        "acme",
+        anomaly=True,
+        cost_connector=fake,
     )
     assert only_anom["total"] == 1
     assert only_anom["snapshots"][0]["service_name"] == "EC2"
@@ -156,46 +204,64 @@ def test_filters_account_id_and_anomaly_against_derived_rows(tmp_path):
 
 def test_org_rows_take_precedence_over_cost_explorer(tmp_path):
     eng = _make_engine(tmp_path)
-    eng.record_snapshot("acme", {
-        "account_id": "real", "provider": "aws", "service_name": "real-svc",
-        "region": "us-east-1", "cost_usd": 1.0, "previous_cost_usd": 1.0,
-        "change_pct": 0.0, "snapshot_date": "2026-05-02",
-    })
+    eng.record_snapshot(
+        "acme",
+        {
+            "account_id": "real",
+            "provider": "aws",
+            "service_name": "real-svc",
+            "region": "us-east-1",
+            "cost_usd": 1.0,
+            "previous_cost_usd": 1.0,
+            "change_pct": 0.0,
+            "snapshot_date": "2026-05-02",
+        },
+    )
     fake = _FakeCostExplorer(
         status="ok",
-        snapshots=[{"account_id": "x", "service_name": "EC2", "region": "us",
-                    "cost_usd": 100.0, "previous_cost_usd": 1.0,
-                    "change_pct": 9900.0, "snapshot_date": "2026-05-02"}],
+        snapshots=[
+            {
+                "account_id": "x",
+                "service_name": "EC2",
+                "region": "us",
+                "cost_usd": 100.0,
+                "previous_cost_usd": 1.0,
+                "change_pct": 9900.0,
+                "snapshot_date": "2026-05-02",
+            }
+        ],
     )
     out = eng.list_snapshots_with_cost_explorer_fallback(
-        "acme", cost_connector=fake,
+        "acme",
+        cost_connector=fake,
     )
     assert out["source"] == "org_registered"
     assert out["snapshots"][0]["service_name"] == "real-svc"
 
 
-def test_router_wired_to_fallback(tmp_path, monkeypatch):
-    """End-to-end through the FastAPI router."""
-    from fastapi.testclient import TestClient
+@pytest.fixture
+def client(tmp_path, monkeypatch, auth_headers):
+    from apps.api import cloud_cost_security_router
     from fastapi import FastAPI
-    from apps.api.cloud_cost_security_router import router as cc_router
-    from apps.api.auth_deps import api_key_auth
-    import apps.api.cloud_cost_security_router as cc_module
+    from fastapi.testclient import TestClient
 
-    cc_module._engine = None
-    monkeypatch.setattr(
-        "core.cloud_cost_security_engine._DATA_DIR",
-        __import__("pathlib").Path(str(tmp_path)),
-        raising=False,
-    )
-    for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE",
-              "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"):
-        monkeypatch.delenv(k, raising=False)
-
+    monkeypatch.setattr(cloud_cost_security_router, "_engine", _make_engine(tmp_path))
     app = FastAPI()
-    app.include_router(cc_router)
-    app.dependency_overrides[api_key_auth] = lambda: True
-    client = TestClient(app)
+    app.include_router(cloud_cost_security_router.router)
+    with TestClient(app, headers=auth_headers) as test_client:
+        yield test_client
+
+
+def test_router_wired_to_fallback(client, monkeypatch):
+    """End-to-end through the FastAPI router."""
+    for k in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_PROFILE",
+        "AWS_ROLE_ARN",
+        "AWS_WEB_IDENTITY_TOKEN_FILE",
+    ):
+        monkeypatch.delenv(k, raising=False)
 
     r = client.get("/api/v1/cloud-cost/snapshots?org_id=brand-new-org")
     assert r.status_code == 200, r.text
@@ -206,26 +272,8 @@ def test_router_wired_to_fallback(tmp_path, monkeypatch):
     assert body["source"] == "needs_credentials"
 
 
-def test_router_error_path_terminate_missing(tmp_path, monkeypatch):
-    """Sanity error path — POST terminate on missing resource → 404."""
-    from fastapi.testclient import TestClient
-    from fastapi import FastAPI
-    from apps.api.cloud_cost_security_router import router as cc_router
-    from apps.api.auth_deps import api_key_auth
-    import apps.api.cloud_cost_security_router as cc_module
-
-    cc_module._engine = None
-    monkeypatch.setattr(
-        "core.cloud_cost_security_engine._DATA_DIR",
-        __import__("pathlib").Path(str(tmp_path)),
-        raising=False,
-    )
-
-    app = FastAPI()
-    app.include_router(cc_router)
-    app.dependency_overrides[api_key_auth] = lambda: True
-    client = TestClient(app)
-
+def test_router_error_path_terminate_missing(client):
+    """Sanity error path: POST terminate on a missing resource returns 404."""
     r = client.post(
         "/api/v1/cloud-cost/abandoned-resources/no-such-id/terminate?org_id=acme"
     )
