@@ -9,6 +9,7 @@
  *   9. Sidebar RBAC — developer persona sees restricted nav
  */
 import { test, expect, type Page } from "@playwright/test";
+import { signInLegacy } from "./helpers/sign-in-legacy";
 
 const API_BASE = process.env.VITE_API_URL || "http://localhost:8000";
 const API_TOKEN =
@@ -40,16 +41,19 @@ async function injectAuth(page: Page, role = "admin") {
 // ═══════════════════════════════════════════
 
 test.describe("Stage 5: Remediation", () => {
-  test.beforeEach(async ({ page }) => { await injectAuth(page); });
   test("Remediation Center loads", async ({ page }) => {
-    await page.goto("/#/remediate", { waitUntil: "domcontentloaded" });
+    await signInLegacy(page);
+    await page.goto("/remediate", { waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL("/remediate/cases");
     const main = page.locator("main");
     await expect(main).toBeVisible({ timeout: 20_000 });
+    await expect(main.getByRole("heading", { level: 1, name: "Exposure Cases" })).toBeVisible();
     const text = await main.textContent();
     expect(text?.length).toBeGreaterThan(50);
   });
 
   test("AutoFix page loads", async ({ page }) => {
+    await injectAuth(page);
     await page.goto("/#/remediate/autofix", { waitUntil: "domcontentloaded" });
     const main = page.locator("main");
     await expect(main).toBeVisible({ timeout: 20_000 });
@@ -159,4 +163,3 @@ test.describe("Stage 9: RBAC Enforcement", () => {
     expect(text).toContain("Access Denied");
   });
 });
-

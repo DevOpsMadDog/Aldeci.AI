@@ -255,8 +255,8 @@ export const PERSONA_WORKFLOWS: PersonaWorkflow[] = [
       validate: { isObject: true, description: "Ready returns Kubernetes readiness" } },
     { name: "Connector registry", method: "GET", path: "/api/v1/connectors/registry",
       validate: { isObject: true, description: "Registry returns connector status for infrastructure monitoring" } },
-    { name: "Connector SDLC stages", method: "GET", path: "/api/v1/connectors/stages/DEPLOY",
-      validate: { isObject: true, description: "Stage filter returns deploy-stage connectors" } },
+    { name: "Connector SDLC stages", method: "GET", path: "/api/v1/connectors/stages/deploy-pre",
+      validate: { isArray: true, description: "Stage filter returns a list of pre-deployment connectors" } },
   ]},
   // P17: Threat Intel Analyst
   { personaId: 17, steps: [
