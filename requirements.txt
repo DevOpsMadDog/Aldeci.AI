@@ -94,3 +94,4 @@ tree-sitter>=0.25.2,<0.26
 tree-sitter-typescript>=0.23.2,<0.24
 tree-sitter-java>=0.23.5,<0.24
 tree-sitter-go>=0.25.0,<0.26
+javalang>=0.13.0,<0.14  # Java AST analysis (deep_code_analysis_engine)
