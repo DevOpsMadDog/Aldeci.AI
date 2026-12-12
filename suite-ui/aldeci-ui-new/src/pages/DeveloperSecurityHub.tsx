@@ -31,10 +31,11 @@ import { KpiCard } from "@/components/shared/kpi-card";
 import { cn } from "@/lib/utils";
 import { getStoredAuthToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { API_BASE_URL } from "@/lib/api-config";
 
 // ── API ──────────────────────────────────────────────────────────────────────
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const API_BASE =API_BASE_URL;
 
 async function apiFetch<T = unknown>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {

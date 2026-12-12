@@ -1,4 +1,5 @@
 import axios from "axios";
+import { API_BASE_URL } from "@/lib/api-config";
 
 // HTTP status codes we treat as "endpoint not yet available" — apiClient
 // returns an empty object instead of throwing so consumers degrade gracefully
@@ -7,7 +8,7 @@ import axios from "axios";
 const SOFT_FAIL_STATUSES = new Set([401, 403, 404, 422, 500, 501, 502, 503, 504]);
 
 const _api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "",
+  baseURL:API_BASE_URL,
   headers: {
     "X-API-Key": import.meta.env.VITE_API_KEY || "",
     "Content-Type": "application/json",

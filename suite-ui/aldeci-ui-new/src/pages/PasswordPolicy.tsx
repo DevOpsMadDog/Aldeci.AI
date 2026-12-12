@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 
 // ── API helpers ────────────────────────────────────────────────
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const API_BASE =API_BASE_URL;
 const API_KEY  = import.meta.env.VITE_API_KEY || (getStoredAuthToken() ?? "");
 const ORG_ID   = (getStoredOrgId() ?? "default");
 
@@ -39,6 +39,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { cn } from "@/lib/utils";
+import { API_BASE_URL } from "@/lib/api-config";
 
 // ── Mock data ──────────────────────────────────────────────────
 

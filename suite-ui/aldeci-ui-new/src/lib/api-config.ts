@@ -1,3 +1,4 @@
+import { resolveApiBase } from "./app-root";
 /**
  * api-config.ts — Environment-based API configuration.
  *
@@ -11,9 +12,9 @@
  */
 
 /** Base URL of the ALDECI backend API. */
-export const API_BASE_URL: string =
-  (import.meta.env.VITE_API_URL as string | undefined)?.trim() ||
-  (typeof window !== "undefined" ? window.location.origin : "");
+export const API_BASE_URL: string = resolveApiBase(
+  (import.meta.env.VITE_API_URL as string | undefined)?.trim() || "",
+);
 
 /** Optional static API key (for non-JWT / token-based auth). */
 export const API_KEY: string =

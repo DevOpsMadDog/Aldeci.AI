@@ -14,8 +14,9 @@
 import { useState, useEffect } from "react";
 import { Activity, Clock, Users, AlertOctagon, CheckCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { API_BASE_URL } from "@/lib/api-config";
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const API_BASE =API_BASE_URL;
 const API_KEY =
   (typeof window !== "undefined" && window.localStorage.getItem("aldeci.authToken")) ||
   import.meta.env.VITE_API_KEY ||

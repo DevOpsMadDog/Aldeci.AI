@@ -1,3 +1,4 @@
+import { resolveApiBase } from "@/lib/app-root";
 /**
  * The console's only door to the API.
  *
@@ -47,9 +48,8 @@ function envOr(value: unknown, fallback: string): string {
  *
  * The API serves this SPA, so its origin IS the API origin.
  */
-const API_BASE = envOr(
-  import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL,
-  typeof window !== "undefined" ? window.location.origin : "",
+const API_BASE = resolveApiBase(
+  envOr(import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL, ""),
 );
 /**
  * RESOLVED AT REQUEST TIME, not at module load.

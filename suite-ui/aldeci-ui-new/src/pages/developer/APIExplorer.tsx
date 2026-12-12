@@ -30,10 +30,11 @@ import { Separator } from "@/components/ui/separator";
 import { PageHeader } from "@/components/shared/page-header";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { API_BASE_URL } from "@/lib/api-config";
 
 // ── Constants ─────────────────────────────────────────────────
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const API_BASE =API_BASE_URL;
 
 // ── Types ─────────────────────────────────────────────────────
 

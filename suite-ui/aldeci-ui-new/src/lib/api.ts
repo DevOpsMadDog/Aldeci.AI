@@ -1,4 +1,5 @@
 import axios from "axios";
+import { API_BASE_URL } from "./api-config";
 
 type AuthStrategy = "token" | "jwt";
 
@@ -55,8 +56,9 @@ export function setStoredOrgId(orgId: string | null) {
 
 export function buildApiUrl(path: string, params?: Record<string, string>) {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const base = import.meta.env.VITE_API_URL?.trim() || window.location.origin;
-  const url = new URL(normalizedPath, base);
+  // Concatenate, don't resolve: new URL("/api/x", base) would drop a
+  // sub-path base such as https://portal.example.mil/aldeci.
+  const url = new URL(`${API_BASE_URL}${normalizedPath}`);
   Object.entries(params ?? {}).forEach(([key, value]) => {
     if (value) url.searchParams.set(key, value);
   });
@@ -64,7 +66,7 @@ export function buildApiUrl(path: string, params?: Record<string, string>) {
 }
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "",
+  baseURL: API_BASE_URL,
   headers: {
     "Content-Type": "application/json",
   },
@@ -659,8 +661,7 @@ export const playbooks = {
 
 export const sseApi = {
   connect: (endpoint: string) => {
-    const baseUrl = import.meta.env.VITE_API_URL || "";
-    const url = `${baseUrl}${endpoint}`;
+    const url = `${API_BASE_URL}${endpoint}`;
     return new EventSource(url);
   },
 };

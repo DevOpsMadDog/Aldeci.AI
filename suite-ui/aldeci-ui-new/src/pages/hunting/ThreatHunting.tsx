@@ -33,6 +33,7 @@ import { Progress } from "@/components/ui/progress";
 import { PageHeader } from "@/components/shared/page-header";
 import { KpiCard } from "@/components/shared/kpi-card";
 import { cn } from "@/lib/utils";
+import { API_BASE_URL } from "@/lib/api-config";
 
 // ═══════════════════════════════════════════════════════════
 // Types
@@ -176,7 +177,7 @@ const SEVERITY_CONFIG: Record<Severity, { label: string; color: string; bg: stri
 // API config
 // ═══════════════════════════════════════════════════════════
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const API_BASE =API_BASE_URL;
 const API_KEY =
   (typeof window !== "undefined" && window.localStorage.getItem("aldeci.authToken")) ||
   import.meta.env.VITE_API_KEY ||

@@ -1,6 +1,9 @@
+import "./lib/safe-storage"; // must stay first: guards blocked localStorage
+import "./lib/credential-header"; // mirror X-API-Key into Authorization (proxies strip it)
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
+import { APP_BASENAME } from "./lib/app-root";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
 import App from "./App";
@@ -34,7 +37,7 @@ const queryClient = new QueryClient({
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
+      <BrowserRouter basename={APP_BASENAME || undefined}>
         <AuthProvider>
           {/* Console renders its own SignIn when no credential is present. Real
               authorization stays in the API, where it is enforced on every request. */}

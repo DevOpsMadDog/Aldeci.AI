@@ -1,3 +1,4 @@
+import { APP_BASENAME } from "@/lib/app-root";
 /**
  * The console shell: eight flows, a command palette, and a persona lens.
  *
@@ -100,9 +101,14 @@ function ConsoleShell() {
   // set it straight back. State leads; the URL follows it, and popstate is the
   // only thing allowed to push the other way.
   useEffect(() => {
-    const want = `/console/${flowId}`;
+    const want = `${APP_BASENAME}/console/${flowId}`;
     if (window.location.pathname !== want) {
-      window.history.pushState({ flowId }, "", want);
+      try {
+        window.history.pushState({ flowId }, "", want);
+      } catch {
+        // Sandboxed/opaque-origin frames reject history writes; navigation
+        // state lives in React, so the screen still changes.
+      }
     }
   }, [flowId]);
 
@@ -191,7 +197,18 @@ function TopBar({
 
         {/* Where the numbers come from. An operator should never have to guess
             which deployment they are looking at. */}
-        <span className="hidden font-mono text-[10px] text-slate-600 lg:inline">{API_BASE}</span>
+        <span
+          className="hidden max-w-[220px] truncate font-mono text-[10px] text-slate-600 lg:inline"
+          title={API_BASE}
+        >
+          {(() => {
+            try {
+              return new URL(API_BASE).host;
+            } catch {
+              return API_BASE;
+            }
+          })()}
+        </span>
 
         <Identity />
       </div>

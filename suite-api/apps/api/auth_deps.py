@@ -66,6 +66,7 @@ _MIN_JWT_SECRET_LENGTH = 32
 # Load configuration at module import time (once, not per-request)
 # ---------------------------------------------------------------------------
 
+
 def _load_api_tokens() -> tuple[str, ...]:
     """Load expected API tokens from environment."""
     raw = os.getenv("FIXOPS_API_TOKEN", "").strip()
@@ -159,6 +160,7 @@ _DEV_MODE: bool = _is_dev_mode()
 # process fails fast rather than silently serving an open admin API.
 # ---------------------------------------------------------------------------
 
+
 def _check_dev_mode_host_binding() -> None:
     """Raise RuntimeError when dev-mode auth-bypass is active on a non-loopback bind."""
     if not _DEV_MODE:
@@ -166,11 +168,15 @@ def _check_dev_mode_host_binding() -> None:
     # Loopback addresses that are safe for dev-mode
     _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1", ""})
     host = (
-        os.getenv("FIXOPS_HOST", "")
-        or os.getenv("HOST", "")
-        or os.getenv("UVICORN_HOST", "")
-        or ""
-    ).strip().lower()
+        (
+            os.getenv("FIXOPS_HOST", "")
+            or os.getenv("HOST", "")
+            or os.getenv("UVICORN_HOST", "")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
     # Empty host means the framework default (127.0.0.1 for uvicorn) — safe.
     if host in _LOOPBACK:
         return
@@ -249,6 +255,7 @@ def _decode_jwt(token: str) -> dict:
     if not secret:
         try:
             from apps.api.auth_router import _EPHEMERAL_DEV_JWT_SECRET as _dev_secret
+
             secret = _dev_secret
         except Exception:  # pragma: no cover — router may not be importable here
             secret = None
@@ -257,7 +264,9 @@ def _decode_jwt(token: str) -> dict:
 
     # Guard: reject oversized tokens before any parsing
     if len(token.encode("utf-8", errors="replace")) > _MAX_TOKEN_LENGTH:
-        logger.warning("auth_deps: JWT rejected — exceeds max length (%d bytes)", _MAX_TOKEN_LENGTH)
+        logger.warning(
+            "auth_deps: JWT rejected — exceeds max length (%d bytes)", _MAX_TOKEN_LENGTH
+        )
         raise HTTPException(status_code=401, detail="Invalid token")
 
     try:
@@ -269,16 +278,22 @@ def _decode_jwt(token: str) -> dict:
         )
         # AUTH-VULN-04/05: Validate required claims are non-empty after decode
         if not claims.get("sub"):
-            raise HTTPException(status_code=401, detail="Invalid token: missing sub claim")
+            raise HTTPException(
+                status_code=401, detail="Invalid token: missing sub claim"
+            )
         if not claims.get("iss") and os.getenv("FIXOPS_JWT_ISSUER"):
             expected_iss = os.getenv("FIXOPS_JWT_ISSUER", "")
             if expected_iss and claims.get("iss") != expected_iss:
-                raise HTTPException(status_code=401, detail="Invalid token: issuer mismatch")
+                raise HTTPException(
+                    status_code=401, detail="Invalid token: issuer mismatch"
+                )
         return claims
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status_code=401, detail="Token expired") from exc
     except jwt.MissingRequiredClaimError as exc:
-        logger.warning("auth_deps: JWT missing required claim: %s", getattr(exc, "claim", exc))
+        logger.warning(
+            "auth_deps: JWT missing required claim: %s", getattr(exc, "claim", exc)
+        )
         raise HTTPException(status_code=401, detail="Invalid token") from exc
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail="Invalid token") from exc
@@ -287,6 +302,7 @@ def _decode_jwt(token: str) -> dict:
 # ---------------------------------------------------------------------------
 # Managed-key DB validation helper
 # ---------------------------------------------------------------------------
+
 
 def _bind_managed_key(request: Request, record) -> None:
     """Attach a validated managed key's role, scopes, user and TENANT to the request.
@@ -305,9 +321,13 @@ def _bind_managed_key(request: Request, record) -> None:
     raw_scopes = getattr(record, "scopes", [])
     key_scopes = raw_scopes if isinstance(raw_scopes, list) else []
     request.state.user_role = key_role
-    request.state.user_scopes = key_scopes if key_scopes else [
-        s for s in _ALL_SCOPES
-    ] if key_role in ("admin", "super_admin") else ["read:findings"]
+    request.state.user_scopes = (
+        key_scopes
+        if key_scopes
+        else [s for s in _ALL_SCOPES]
+        if key_role in ("admin", "super_admin")
+        else ["read:findings"]
+    )
     if getattr(record, "user_id", None):
         request.state.user_id = record.user_id
     request.state.org_id = getattr(record, "org_id", None) or "default"
@@ -329,6 +349,7 @@ def _validate_managed_key(raw_key: str):
         return None
     try:
         from core.key_manager import KeyManager as _KeyManager
+
         km = _KeyManager()
         return km.validate_key(raw_key)
     except Exception as exc:  # pragma: no cover
@@ -339,6 +360,18 @@ def _validate_managed_key(raw_key: str):
 # ---------------------------------------------------------------------------
 # Core dependency callable
 # ---------------------------------------------------------------------------
+def _looks_like_jwt(value: Optional[str]) -> bool:
+    """A compact JWS: three base64url segments, header starting '{"' (eyJ).
+
+    Used to route a JWT that a client placed in X-API-Key to the JWT verifier
+    instead of rejecting it as a bad API key. Shapes are unambiguous: managed
+    keys start with fixops_ and static tokens are never three dotted segments
+    beginning with eyJ. The token is still fully verified (signature, expiry,
+    revocation) -- only the header it arrived in is forgiven.
+    """
+    return bool(value) and value.startswith("eyJ") and value.count(".") == 2
+
+
 async def api_key_auth(
     request: Request,
     x_api_key: Optional[str] = Depends(_api_key_header),
@@ -381,6 +414,21 @@ async def api_key_auth(
     bearer_token: Optional[str] = None
     if auth_header.lower().startswith("bearer "):
         bearer_token = auth_header[7:].strip() or None
+
+    # An API key sent as Bearer is an API key: route it through Step 1 so the
+    # static operator token and managed keys both work (gateways often strip
+    # X-API-Key and forward only Authorization).
+    if not token and bearer_token and not _looks_like_jwt(bearer_token):
+        token, bearer_token = bearer_token, None
+
+    # A session JWT sent in X-API-Key (234 legacy UI call sites did this) is
+    # verified as a Bearer token rather than rejected as an unknown API key.
+    # It takes precedence over Authorization: reverse proxies and gateways
+    # commonly inject their own Authorization header, and the credential the
+    # client chose explicitly is the one to verify.
+    if token and _HAS_JWT_AUTH and _looks_like_jwt(token):
+        if not (has_token_auth and token in expected_tokens):
+            bearer_token, token = token, None
 
     # ── Step 1: Check X-API-Key / ?api_key= ──────────────────────────────
     if token:
@@ -463,12 +511,15 @@ async def api_key_auth(
         )
 
     # We have a credential but no matching auth backend configured
-    raise HTTPException(status_code=401, detail="Authentication not configured on server")
+    raise HTTPException(
+        status_code=401, detail="Authentication not configured on server"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Role-based access control dependency
 # ---------------------------------------------------------------------------
+
 
 def require_role(*roles: str) -> "Depends":
     """Return a FastAPI dependency that enforces role membership.
@@ -545,6 +596,7 @@ _ALL_SCOPES: tuple[str, ...] = (
 def _get_auth_strategy() -> str:
     """Resolve auth strategy from environment on every call (zero-cache, test-safe)."""
     import os as _os
+
     # Mirror the logic in create_app(): if FIXOPS_API_TOKEN is set and no
     # explicit strategy override exists, auto-promote to 'token'.
     strategy = _os.getenv("FIXOPS_AUTH_STRATEGY", "").lower().strip()
@@ -567,6 +619,7 @@ async def verify_api_key(
     - dev-mode fallback when no strategy configured
     """
     import sys as _sys
+
     # Lazy-import from apps.api.app avoids circular import at module level.
     # On first call this is a cache hit (module already loaded by the time
     # any request arrives); subsequent calls are O(1) dict lookups.
@@ -579,6 +632,11 @@ async def verify_api_key(
         _sec_audit = getattr(_app_mod, "_security_audit", None)
     else:
         _check_rl = _record_fail = _clear_fail = _decode = _sec_audit = None
+    # Without apps.api.app loaded (a router mounted on its own app, a worker,
+    # a test) there was no decoder, so every JWT was refused on this path while
+    # api_key_auth accepted it. Verify with this module's own decoder instead.
+    if _decode is None:
+        _decode = _decode_jwt
 
     client_ip = request.client.host if request.client else "unknown"
 
@@ -597,6 +655,15 @@ async def verify_api_key(
         api_key = request.query_params.get("api_key")
 
     auth_header = request.headers.get("Authorization", "")
+
+    # An API key (static or managed) sent as `Authorization: Bearer <key>`
+    # is handled exactly like X-API-Key. Many gateways and proxies strip
+    # custom headers and forward only Authorization, so this must work for
+    # every credential type, not just fixops_ managed keys.
+    if not api_key and auth_header.lower().startswith("bearer "):
+        _b = auth_header[7:].strip()
+        if _b and not _looks_like_jwt(_b):
+            api_key = _b
 
     auth_strategy = _get_auth_strategy()
     expected_tokens: tuple[str, ...] = _load_api_tokens()
@@ -661,9 +728,14 @@ async def verify_api_key(
                         _clear_fail(client_ip)
                     return
 
-        # Path 2: JWT Bearer (dual auth)
-        if auth_header.lower().startswith("bearer ") and _decode:
-            jwt_token = auth_header[7:].strip()
+        # Path 2: JWT Bearer (dual auth). A JWT that arrived in X-API-Key is
+        # verified the same way (see _looks_like_jwt) -- same rule as
+        # api_key_auth, because both implementations must agree.
+        # The explicit X-API-Key JWT wins over an Authorization header, which a
+        # gateway may have injected.
+        _jwt_in_key = _looks_like_jwt(api_key)
+        if (auth_header.lower().startswith("bearer ") or _jwt_in_key) and _decode:
+            jwt_token = api_key if _jwt_in_key else auth_header[7:].strip()
             try:
                 claims = _decode(jwt_token)
                 request.state.user_role = claims.get("role", "viewer")
@@ -786,6 +858,7 @@ def require_scope(scope: str):
 
     async def _check(request: Request) -> None:
         import sys as _sys
+
         _app_mod = _sys.modules.get("apps.api.app")
         _sec_audit = getattr(_app_mod, "_security_audit", None) if _app_mod else None
 

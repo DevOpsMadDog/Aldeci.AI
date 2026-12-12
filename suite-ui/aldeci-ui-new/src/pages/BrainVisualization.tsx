@@ -43,10 +43,11 @@ import {
 } from "lucide-react";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { getStoredAuthToken } from "@/lib/api";
+import { API_BASE_URL } from "@/lib/api-config";
 
 // ── API ──────────────────────────────────────────────────────────────────────
 
-const API_BASE = import.meta.env.VITE_API_URL || "";
+const API_BASE =API_BASE_URL;
 
 async function apiFetch(path: string) {
   // Use the central token store — no hardcoded fallback key here.
