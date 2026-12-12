@@ -29,9 +29,9 @@ jobs:
           FIXOPS_TAG: ${{ github.ref_name }}
         run: |
           TAG=${FIXOPS_TAG:-nightly}
-          cli/fixops-repro verify \
+          python suite-core/cli/fixops-repro verify \
             --tag "$TAG" \
-            --plan build/plan.yaml \
+            --plan suite-core/config/build/plan.yaml \
             --out artifacts/repro/attestations \
             --repo .
       - name: Upload reproducibility attestations

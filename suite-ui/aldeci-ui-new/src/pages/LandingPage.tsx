@@ -11,8 +11,8 @@
  * - Animations: entrance stagger, hover lift, counter tick
  */
 
-import { useEffect, useRef, useState } from "react";
-import { motion, useInView, animate } from "framer-motion";
+import { useEffect, useRef } from "react";
+import { motion, useInView } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import {
   Shield,
@@ -47,65 +47,6 @@ function useSyneFontInjection() {
       "https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&display=swap";
     document.head.appendChild(link);
   }, []);
-}
-
-// ── Animated counter hook ─────────────────────────────────────
-function useCountUp(target: number, duration = 1.6, start = false) {
-  const [value, setValue] = useState(0);
-  useEffect(() => {
-    if (!start) return;
-    const controls = animate(0, target, {
-      duration,
-      ease: [0.16, 1, 0.3, 1],
-      onUpdate: (v) => setValue(Math.round(v)),
-    });
-    return () => controls.stop();
-  }, [target, duration, start]);
-  return value;
-}
-
-// ── Stat counter component ────────────────────────────────────
-function StatCounter({
-  value,
-  label,
-  suffix = "",
-  trigger,
-}: {
-  value: number;
-  label: string;
-  suffix?: string;
-  trigger: boolean;
-}) {
-  const count = useCountUp(value, 1.8, trigger);
-  return (
-    <div className="flex flex-col items-center gap-1">
-      <span
-        style={{
-          fontFamily: "'JetBrains Mono', 'SF Mono', monospace",
-          fontVariantNumeric: "tabular-nums",
-          fontSize: "clamp(2rem, 4vw, 3.5rem)",
-          fontWeight: 700,
-          color: "oklch(0.65 0.15 195)",
-          lineHeight: 1,
-          letterSpacing: "-0.02em",
-        }}
-      >
-        {count.toLocaleString()}
-        {suffix}
-      </span>
-      <span
-        style={{
-          fontSize: "0.8rem",
-          fontWeight: 500,
-          letterSpacing: "0.12em",
-          textTransform: "uppercase",
-          color: "oklch(0.55 0.01 250)",
-        }}
-      >
-        {label}
-      </span>
-    </div>
-  );
 }
 
 // ── Feature data ──────────────────────────────────────────────
@@ -155,7 +96,7 @@ const FEATURES = [
   {
     icon: Brain,
     title: "AI-Powered SOC",
-    sub: "Karpathy LLM Consensus",
+    sub: "Multi-Model Consensus",
     desc: "4-model council (Qwen, Kimi, Gemma, Opus) for every security decision. No single-model hallucinations.",
   },
   {
@@ -182,27 +123,6 @@ const COMPETITORS = [
 ];
 
 // ── Testimonials ──────────────────────────────────────────────
-const TESTIMONIALS = [
-  {
-    quote:
-      "We replaced three $80K/yr tools with ALDECI. Our SOC team now has a single pane of glass for everything from ASPM to dark web monitoring.",
-    name: "Director of Security Engineering",
-    company: "Series B FinTech, 400 employees",
-  },
-  {
-    quote:
-      "The AI consensus engine is unlike anything I've seen. It escalates to Opus only when needed — our false positive rate dropped 68% in the first month.",
-    name: "CISO",
-    company: "Global Healthcare Network, 12,000 employees",
-  },
-  {
-    quote:
-      "Passed our SOC 2 Type II audit in 6 weeks. The evidence auto-collection alone saved us 200 hours. At $35/month, this is embarrassing for the incumbents.",
-    name: "Head of Compliance",
-    company: "SaaS Platform, 200 employees",
-  },
-];
-
 // ── Stagger animation variants ────────────────────────────────
 const containerVariants = {
   hidden: {},
@@ -255,8 +175,6 @@ export default function LandingPage() {
   const navigate = useNavigate();
 
   // Stats section trigger
-  const statsRef = useRef<HTMLDivElement>(null);
-  const statsInView = useInView(statsRef, { once: true, margin: "-80px" });
 
   // Features section trigger
   const featuresRef = useRef<HTMLDivElement>(null);
@@ -267,8 +185,6 @@ export default function LandingPage() {
   const pricingInView = useInView(pricingRef, { once: true, margin: "-60px" });
 
   // Testimonials trigger
-  const testimonialsRef = useRef<HTMLDivElement>(null);
-  const testimonialsInView = useInView(testimonialsRef, { once: true, margin: "-60px" });
 
   return (
     <div
@@ -574,33 +490,6 @@ export default function LandingPage() {
         </motion.div>
       </section>
 
-      {/* ── STATS COUNTER BAR ───────────────────────────────── */}
-      <section
-        ref={statsRef}
-        style={{
-          borderTop: "1px solid oklch(0.20 0.01 250)",
-          borderBottom: "1px solid oklch(0.20 0.01 250)",
-          background: "oklch(0.15 0.01 250)",
-          padding: "2.5rem clamp(1.5rem, 5vw, 4rem)",
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 1100,
-            margin: "0 auto",
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-            gap: "2rem",
-          }}
-        >
-          <StatCounter value={344}   label="Engines"   trigger={statsInView} />
-          <StatCounter value={574}   label="API Routers" trigger={statsInView} />
-          <StatCounter value={8910}  label="Tests Passing" trigger={statsInView} />
-          <StatCounter value={296}   label="Frontend Pages" trigger={statsInView} />
-          <StatCounter value={30}    label="Personas"   trigger={statsInView} />
-          <StatCounter value={35}    label="$/month"    suffix="$" trigger={statsInView} />
-        </div>
-      </section>
 
       {/* ── FEATURES GRID ───────────────────────────────────── */}
       <section
@@ -1033,113 +922,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── TESTIMONIALS ────────────────────────────────────── */}
-      <section
-        ref={testimonialsRef}
-        style={{
-          padding: "clamp(4rem, 8vw, 7rem) clamp(1.5rem, 5vw, 4rem)",
-          maxWidth: 1100,
-          margin: "0 auto",
-        }}
-      >
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={testimonialsInView ? { opacity: 1, y: 0 } : {}}
-          transition={{ duration: 0.5 }}
-          style={{ textAlign: "center", marginBottom: "3rem" }}
-        >
-          <span
-            style={{
-              fontSize: "0.75rem",
-              fontWeight: 600,
-              letterSpacing: "0.14em",
-              textTransform: "uppercase",
-              color: "oklch(0.65 0.15 195)",
-              display: "block",
-              marginBottom: "0.75rem",
-            }}
-          >
-            Social Proof
-          </span>
-          <h2
-            style={{
-              fontFamily: "'Syne', sans-serif",
-              fontWeight: 800,
-              fontSize: "clamp(1.8rem, 4vw, 3rem)",
-              letterSpacing: "-0.025em",
-              color: "oklch(0.97 0.004 250)",
-              margin: 0,
-            }}
-          >
-            Trusted by security teams
-          </h2>
-        </motion.div>
-
-        <motion.div
-          variants={containerVariants}
-          initial="hidden"
-          animate={testimonialsInView ? "visible" : "hidden"}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-            gap: "1rem",
-          }}
-        >
-          {TESTIMONIALS.map(({ quote, name, company }, i) => (
-            <motion.div
-              key={i}
-              variants={itemVariants}
-              style={{
-                background: "oklch(0.165 0.012 250)",
-                border: "1px solid oklch(0.22 0.01 250)",
-                borderRadius: 12,
-                padding: "1.5rem",
-                display: "flex",
-                flexDirection: "column",
-                gap: "1rem",
-              }}
-            >
-              {/* Quote mark */}
-              <span
-                style={{
-                  fontFamily: "Georgia, serif",
-                  fontSize: "2.5rem",
-                  lineHeight: 1,
-                  color: "oklch(0.65 0.15 195 / 0.4)",
-                  marginTop: "-0.5rem",
-                }}
-              >
-                "
-              </span>
-              <p
-                style={{
-                  fontSize: "0.9rem",
-                  lineHeight: 1.65,
-                  color: "oklch(0.68 0.008 250)",
-                  margin: 0,
-                  marginTop: "-1rem",
-                }}
-              >
-                {quote}
-              </p>
-              <div style={{ marginTop: "auto" }}>
-                <div
-                  style={{
-                    fontSize: "0.85rem",
-                    fontWeight: 600,
-                    color: "oklch(0.8 0.005 250)",
-                  }}
-                >
-                  {name}
-                </div>
-                <div style={{ fontSize: "0.78rem", color: "oklch(0.48 0.01 250)" }}>
-                  {company}
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </motion.div>
-      </section>
 
       {/* ── FINAL CTA ────────────────────────────────────────── */}
       <section

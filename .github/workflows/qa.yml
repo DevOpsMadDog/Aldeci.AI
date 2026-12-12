@@ -23,17 +23,40 @@ jobs:
       PYTHONPATH: suite-api:suite-core:suite-attack:suite-feeds:suite-evidence-risk:suite-integrations:.
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install dependencies
         run: |
           pip install -r requirements-test.txt
           pip install black==23.7.0 isort==5.12.0 flake8 mypy pytest-timeout
           pip install --force-reinstall --no-deps "requests>=2.32,<3"
-      - name: Formatting checks
+      # Ratchet: the legacy tree predates the formatter config, so formatting
+      # and lint gate only the Python files changed by this push/PR. New and
+      # touched code must be clean; untouched legacy files are not re-flowed.
+      - name: Collect changed Python files
+        id: changed
         run: |
-          black --check . --exclude '(archive/|archive_not_needed/)'
-          isort --check-only . --skip archive --skip archive_not_needed
-      - name: Lint
-        run: flake8
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"
+          fi
+          git diff --name-only --diff-filter=ACMR "$BASE" HEAD -- '*.py' \
+            | grep -Ev '^(archive|archive_not_needed)/' > changed_py.txt || true
+          echo "Changed Python files:"; cat changed_py.txt
+          echo "count=$(wc -l < changed_py.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+      - name: Formatting checks (changed files)
+        if: steps.changed.outputs.count != '0'
+        run: |
+          xargs -a changed_py.txt black --check
+          xargs -a changed_py.txt isort --check-only --profile black
+      - name: Lint (changed files)
+        if: steps.changed.outputs.count != '0'
+        run: xargs -a changed_py.txt flake8 --max-line-length 120 --extend-ignore E203,W503
       - name: Type check
         continue-on-error: true
         run: mypy --explicit-package-bases --ignore-missing-imports suite-core/core suite-api/apps scripts
