@@ -441,6 +441,7 @@ function usePreview({ setBusy, reload }: Actions) {
     setReport(result.data);
   }
   async function save(path: "/proposals" | "/review", body: unknown) {
+    if (path === "/review") setError(null);
     setBusy(true);
     const result = await apiPost<Policy>(base + path, body);
     if (!result.data?.status) {
@@ -656,6 +657,11 @@ function PolicyInfo({ policy }: { policy: Policy }) {
 
 function Proposal({ policy, data, actions }: { policy: Policy; data: Overview; actions: Actions }) {
   const { report, error, clear, preview, save } = usePreview(actions);
+  const reviewAlert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // A pending decision disables its button. Restore only focus that was lost.
+    if (report && error && document.activeElement === document.body) reviewAlert.current?.focus();
+  }, [report, error]);
   const [reason, setReason] = useState("");
   const valid = validText(reason, 5, 200);
   const canReview = data.can_review && !!data.actor && data.actor !== policy.author;
@@ -734,7 +740,11 @@ function Proposal({ policy, data, actions }: { policy: Policy; data: Overview; a
           )}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p ref={reviewAlert} role="alert" tabIndex={-1}>
+          {error}
+        </p>
+      )}
     </article>
   );
 }

@@ -28,7 +28,8 @@
   cursor: default;
   opacity: 0.5;
 }
-.mq > .mq-row [role="status"] {
+.mq > .mq-row [role="status"],
+.mq-item > [role="alert"] {
   scroll-margin-top: 85px;
 }
 .mq-handoff > div {
