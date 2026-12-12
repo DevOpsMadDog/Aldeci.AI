@@ -139,11 +139,14 @@ def _build_app(engine: CircleCIEngine) -> TestClient:
     register_not_configured_handler(app)
     from apps.api.auth_deps import api_key_auth as _akauth  # test-auth override
 
-    app.dependency_overrides[_akauth] = lambda: {
-        "sub": "test",
-        "org_id": "default",
-        "role": "admin",
-    }
+    def _admin():
+        return {"sub": "test", "org_id": "default", "role": "admin"}
+
+    app.dependency_overrides[_akauth] = _admin
+    # Some tests reload apps.api.auth_deps; the router may hold the earlier
+    # function object, so override exactly what the router depends on.
+    for dep in router.dependencies:
+        app.dependency_overrides[dep.dependency] = _admin
 
     return TestClient(app, raise_server_exceptions=True)
 

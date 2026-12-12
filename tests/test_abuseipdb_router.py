@@ -16,12 +16,11 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import pytest
-
-from tests.conftest import API_TOKEN
-
+import pytest  # noqa: F401  (fixtures)
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from tests.conftest import API_TOKEN
 
 HEADERS = {"X-API-Key": API_TOKEN}
 
@@ -57,7 +56,12 @@ class _StubClient:
         params: Optional[Dict[str, Any]] = None,
     ):  # noqa: D401
         self.calls.append(
-            {"method": "GET", "url": url, "headers": headers or {}, "params": params or {}}
+            {
+                "method": "GET",
+                "url": url,
+                "headers": headers or {},
+                "params": params or {},
+            }
         )
         for path, resp in self._responses.items():
             if path in url:
@@ -127,6 +131,9 @@ def _reset():
 
 def test_capability_summary_unavailable_when_no_api_key(tmp_path, monkeypatch):
     monkeypatch.delenv("ABUSEIPDB_API_KEY", raising=False)
+    # Other modules in the same xdist worker overwrite FIXOPS_API_TOKEN;
+    # pin it so this test does not depend on execution order.
+    monkeypatch.setenv("FIXOPS_API_TOKEN", API_TOKEN)
     app, _ = _build_app(tmp_path, api_key=None, stub_responses={})
     client = TestClient(app, raise_server_exceptions=True)
 
@@ -162,6 +169,9 @@ def test_capability_summary_empty_when_key_present_no_cache(tmp_path, monkeypatc
 
 def test_check_returns_503_when_no_api_key(tmp_path, monkeypatch):
     monkeypatch.delenv("ABUSEIPDB_API_KEY", raising=False)
+    # Other modules in the same xdist worker overwrite FIXOPS_API_TOKEN;
+    # pin it so this test does not depend on execution order.
+    monkeypatch.setenv("FIXOPS_API_TOKEN", API_TOKEN)
     app, _ = _build_app(tmp_path, api_key=None, stub_responses={})
     client = TestClient(app, raise_server_exceptions=True)
 
@@ -177,6 +187,9 @@ def test_check_returns_503_when_no_api_key(tmp_path, monkeypatch):
 
 def test_blacklist_returns_503_when_no_api_key(tmp_path, monkeypatch):
     monkeypatch.delenv("ABUSEIPDB_API_KEY", raising=False)
+    # Other modules in the same xdist worker overwrite FIXOPS_API_TOKEN;
+    # pin it so this test does not depend on execution order.
+    monkeypatch.setenv("FIXOPS_API_TOKEN", API_TOKEN)
     app, _ = _build_app(tmp_path, api_key=None, stub_responses={})
     client = TestClient(app, raise_server_exceptions=True)
 
@@ -191,6 +204,9 @@ def test_blacklist_returns_503_when_no_api_key(tmp_path, monkeypatch):
 
 def test_report_returns_503_when_no_api_key(tmp_path, monkeypatch):
     monkeypatch.delenv("ABUSEIPDB_API_KEY", raising=False)
+    # Other modules in the same xdist worker overwrite FIXOPS_API_TOKEN;
+    # pin it so this test does not depend on execution order.
+    monkeypatch.setenv("FIXOPS_API_TOKEN", API_TOKEN)
     app, _ = _build_app(tmp_path, api_key=None, stub_responses={})
     client = TestClient(app, raise_server_exceptions=True)
 
