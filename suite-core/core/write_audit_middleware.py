@@ -54,15 +54,17 @@ _logger = logging.getLogger(__name__)
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Paths to never audit (health/readiness probes, metrics scrapers).
-_SKIP_PATHS = frozenset({
-    "/health",
-    "/metrics",
-    "/api/v1/health",
-    "/api/v1/health/deep",
-    "/api/v1/ready",
-    "/api/v1/version",
-    "/api/v1/metrics",
-})
+_SKIP_PATHS = frozenset(
+    {
+        "/health",
+        "/metrics",
+        "/api/v1/health",
+        "/api/v1/health/deep",
+        "/api/v1/ready",
+        "/api/v1/version",
+        "/api/v1/metrics",
+    }
+)
 
 # Max request body bytes we'll hash (cap to avoid hashing 100 MB uploads).
 _MAX_BODY_HASH_BYTES = 1024 * 1024  # 1 MB
@@ -71,6 +73,7 @@ _MAX_BODY_HASH_BYTES = 1024 * 1024  # 1 MB
 # ---------------------------------------------------------------------------
 # SQLite storage
 # ---------------------------------------------------------------------------
+
 
 class AuditTrailDB:
     """
@@ -95,8 +98,12 @@ class AuditTrailDB:
                 str(self.db_path),
                 check_same_thread=False,
                 isolation_level=None,  # autocommit — we manage transactions manually
+                # Several processes (uvicorn workers, test workers) open the
+                # same file; switching to WAL needs a brief exclusive lock.
+                timeout=30.0,
             )
             self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA busy_timeout=30000")
             if str(self.db_path) != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
@@ -105,7 +112,8 @@ class AuditTrailDB:
     def _init_db(self) -> None:
         with self._lock:
             conn = self._get_conn()
-            conn.executescript("""
+            conn.executescript(
+                """
                 CREATE TABLE IF NOT EXISTS audit_trail (
                     entry_id    TEXT PRIMARY KEY,
                     timestamp   TEXT NOT NULL,
@@ -130,7 +138,8 @@ class AuditTrailDB:
 
                 CREATE INDEX IF NOT EXISTS idx_trail_path
                     ON audit_trail (path, timestamp DESC);
-            """)
+            """
+            )
 
     def insert(self, entry: Dict[str, Any]) -> None:
         """Insert one audit trail entry (called from a background task)."""
@@ -260,7 +269,9 @@ class AuditTrailDB:
                 "error_count": errors,
                 "error_rate_pct": round(100.0 * errors / max(total, 1), 2),
                 "by_method": {row["method"]: row["n"] for row in method_rows},
-                "top_paths": [{"path": row["path"], "count": row["n"]} for row in top_path_rows],
+                "top_paths": [
+                    {"path": row["path"], "count": row["n"]} for row in top_path_rows
+                ],
             }
 
 
@@ -285,6 +296,7 @@ def get_audit_trail_db(db_path: str = "data/audit_trail.db") -> AuditTrailDB:
 # ---------------------------------------------------------------------------
 # Middleware
 # ---------------------------------------------------------------------------
+
 
 class WriteAuditMiddleware(BaseHTTPMiddleware):
     """
@@ -351,6 +363,7 @@ class WriteAuditMiddleware(BaseHTTPMiddleware):
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _hash_body(raw: bytes) -> str:
     """Return SHA-256 hex digest of the request body, capped at 1 MB."""
     if not raw:
@@ -387,7 +400,9 @@ async def _write_entry(db: AuditTrailDB, entry: Dict[str, Any]) -> None:
         # don't block the event loop.
         loop = asyncio.get_event_loop()
         await loop.run_in_executor(None, db.insert, entry)
-    except Exception as exc:  # pragma: no cover — DB write failures must not crash the app
+    except (
+        Exception
+    ) as exc:  # pragma: no cover — DB write failures must not crash the app
         _logger.warning("WriteAuditMiddleware: failed to persist entry: %s", exc)
 
 

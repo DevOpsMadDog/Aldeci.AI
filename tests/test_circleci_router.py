@@ -38,10 +38,9 @@ for _p in ["suite-core", "suite-api"]:
     if _abs not in sys.path:
         sys.path.insert(0, _abs)
 
-import apps.api.circleci_router as _router_mod
-from apps.api.circleci_router import router
-from core.circleci_engine import CircleCIEngine, reset_circleci_engine
-
+import apps.api.circleci_router as _router_mod  # noqa: E402
+from apps.api.circleci_router import router  # noqa: E402
+from core.circleci_engine import CircleCIEngine, reset_circleci_engine  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Stub httpx.Client
@@ -94,7 +93,7 @@ class StubHTTPXClient:
         headers: Optional[Dict[str, str]] = None,
         auth: Any = None,
     ) -> _StubResponse:
-        suffix = url[len(self.BASE):] if url.startswith(self.BASE) else url
+        suffix = url[len(self.BASE) :] if url.startswith(self.BASE) else url
         key = f"{method.upper()} {suffix}"
         self.calls.append(
             {
@@ -133,8 +132,18 @@ def _build_app(engine: CircleCIEngine) -> TestClient:
     _router_mod._get_engine = lambda: engine  # type: ignore[attr-defined]
     app = FastAPI()
     app.include_router(router)
+    # Same handler the production app registers: a missing CIRCLECI_TOKEN
+    # answers as an explicit not-configured onboarding state.
+    from apps.api.not_configured import register_not_configured_handler
+
+    register_not_configured_handler(app)
     from apps.api.auth_deps import api_key_auth as _akauth  # test-auth override
-    app.dependency_overrides[_akauth] = lambda: {'sub': 'test', 'org_id': 'default', 'role': 'admin'}
+
+    app.dependency_overrides[_akauth] = lambda: {
+        "sub": "test",
+        "org_id": "default",
+        "role": "admin",
+    }
 
     return TestClient(app, raise_server_exceptions=True)
 
@@ -327,9 +336,7 @@ def test_trigger_pipeline(
 # ---------------------------------------------------------------------------
 
 
-def test_get_pipeline(
-    configured_engine: CircleCIEngine, stub: StubHTTPXClient
-) -> None:
+def test_get_pipeline(configured_engine: CircleCIEngine, stub: StubHTTPXClient) -> None:
     stub.set(
         "GET",
         "api/v2/pipeline/pipe-abc",
@@ -410,9 +417,7 @@ def test_list_workflows(
 # ---------------------------------------------------------------------------
 
 
-def test_get_workflow(
-    configured_engine: CircleCIEngine, stub: StubHTTPXClient
-) -> None:
+def test_get_workflow(configured_engine: CircleCIEngine, stub: StubHTTPXClient) -> None:
     stub.set(
         "GET",
         "api/v2/workflow/wf-1",
@@ -628,9 +633,13 @@ def test_lookup_endpoint_503_when_unavailable(
 ) -> None:
     client = _build_app(unavailable_engine)
     resp = client.get("/api/v1/circleci/api/v2/pipeline/pipe-abc")
-    assert resp.status_code == 503
+    # Not configured is an onboarding state, not an outage: 200 with an
+    # explicit status so the UI and health checks never mistake it for data.
+    assert resp.status_code == 200
     body = resp.json()
-    assert body["detail"]["error"] == "circleci_unavailable"
+    assert body["status"] == "not_configured"
+    assert body["configured"] is False
+    assert body["service"] == "circleci"
 
 
 # ---------------------------------------------------------------------------
@@ -644,9 +653,7 @@ def test_upstream_404_surfaces(
     stub.set(
         "GET",
         "api/v2/pipeline/missing",
-        _StubResponse(
-            404, {"message": "Pipeline not found", "type": "not-found"}
-        ),
+        _StubResponse(404, {"message": "Pipeline not found", "type": "not-found"}),
     )
     client = _build_app(configured_engine)
     resp = client.get("/api/v1/circleci/api/v2/pipeline/missing")
@@ -671,8 +678,6 @@ def test_project_slug_with_slashes_preserved(
         _StubResponse(200, {"items": [], "next_page_token": None}),
     )
     client = _build_app(configured_engine)
-    resp = client.get(
-        "/api/v1/circleci/api/v2/project/bb/team/repo-name/pipeline"
-    )
+    resp = client.get("/api/v1/circleci/api/v2/project/bb/team/repo-name/pipeline")
     assert resp.status_code == 200
     assert stub.calls[0]["suffix"] == "api/v2/project/bb/team/repo-name/pipeline"
